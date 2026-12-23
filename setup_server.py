@@ -1030,6 +1030,17 @@ class SetupHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
+        # لو المتصفح بعت GET بالخطأ على مسار API، نعالجه بأمان بدل 501
+        if self.command == "GET":
+            if path == "/api/status":
+                self.do_GET()
+                return
+            if path == "/api/logs":
+                self.do_GET()
+                return
+            self._send_json({"ok": False, "error": "طلب غير صالح (GET بدلاً من POST)."}, status=400)
+            return
+
         if not self._authorized():
             self._send_json({"ok": False, "error": "جلسة الصفحة انتهت. اعمل تحديث للصفحة."}, status=403)
             return

@@ -5,12 +5,11 @@
   const $ = (id) => document.getElementById(id);
 
   const els = {
-    form: $('setupForm'),
     token: $('token'),
     ownerId: $('ownerId'),
     toggleToken: $('toggleToken'),
     verifyBtn: $('verifyBtn'),
-    saveBtn: $('saveBtn'),
+    saveAndStartBtn: $('saveAndStartBtn'),
     refreshBtn: $('refreshBtn'),
     restartBtn: $('restartBtn'),
     stopBtn: $('stopBtn'),
@@ -46,7 +45,7 @@
 
   function setAllBusy(isBusy) {
     busy = isBusy;
-    [els.verifyBtn, els.saveBtn, els.refreshBtn, els.restartBtn, els.stopBtn].forEach((btn) => {
+    [els.verifyBtn, els.saveAndStartBtn, els.refreshBtn, els.restartBtn, els.stopBtn].forEach((btn) => {
       if (btn) btn.disabled = isBusy;
     });
   }
@@ -59,16 +58,18 @@
       opts.headers['X-Setup-Token'] = TOKEN_KEY;
       if (typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
       opts.method = opts.method || 'POST';
+    } else {
+      opts.method = opts.method || 'GET';
     }
     const res = await fetch(path, opts);
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (_) {
-      throw new Error('الصفحة المحلية ردّت رد مش مفهوم. اعمل تحديث للصفحة (F5) وجرب تاني.');
+      throw new Error('الصفحة المحلية ردّت رد غير متوقع. جرب تحديث الصفحة (F5).');
     }
     if (res.status === 403 && data && /جلسة|انتهت/.test(String(data.error || ''))) {
       setTimeout(() => window.location.reload(), 600);
-      throw new Error('الصفحة اتجدّدت تلقائياً... جرّب تاني بعد لحظة.');
+      throw new Error('تم تحديث الجلسة تلقائياً... جرّب تاني بعد لحظة.');
     }
     if (!res.ok && data && data.error) {
       const err = new Error(data.error);
@@ -111,33 +112,33 @@
 
     if (data.bot_username) {
       els.botCardTitle.textContent = (data.bot_name ? data.bot_name + ' ' : '') + '(@' + data.bot_username + ')';
-      els.botCardSub.textContent = 'البوت جاهز. افتحه على تيليجرام وابعت /start ثم ملف صوتي.';
-      els.botOpenLink.textContent = 'افتح البوت على تيليجرام';
+      els.botCardSub.textContent = 'البوت جاهز تماماً. افتحه على تيليجرام وابعت /start ثم أي ملف صوتي كبير.';
+      els.botOpenLink.textContent = 'فتح البوت على تيليجرام';
       els.botOpenLink.href = data.bot_url || ('https://t.me/' + data.bot_username);
     } else if (data.token_valid) {
       els.botCardTitle.textContent = 'التوكن محفوظ';
-      els.botCardSub.textContent = 'اضغط "احفظ وشغّل البوت" أو "تحديث الحالة" لو الاسم لسه ما ظهرش.';
+      els.botCardSub.textContent = 'اضغط "احفظ وتشغيل البوت" لتفعيل البوت.';
       els.botOpenLink.textContent = 'افتح BotFather';
       els.botOpenLink.href = 'https://t.me/BotFather';
     }
 
     if (data.running) {
-      setPill('ok', 'شغّال');
-      els.runState.textContent = 'شغّال دلوقتي ✅';
+      setPill('ok', 'شغّال الآن');
+      els.runState.textContent = 'شغّال ومستعد ✅';
       els.runState.className = 'status-value ok';
       els.runHint.textContent = data.bot_username
-        ? 'افتح البوت على تيليجرام وابعت /start ثم ملف صوتي.'
-        : 'البوت شغّال. افتحه من تيليجرام وابعت /start.';
+        ? 'افتح البوت على تيليجرام وابعت /start ثم أي ملف صوتي ضخم.'
+        : 'البوت شغال. افتحه من تيليجرام وابعت /start.';
     } else if (data.configured) {
       setPill('warn', 'متوقّف');
       els.runState.textContent = 'متوقّف';
       els.runState.className = 'status-value bad';
-      els.runHint.textContent = 'اضغط "احفظ وشغّل البوت" أو "إعادة تشغيل" عشان يشتغل.';
+      els.runHint.textContent = 'اضغط "احفظ وتشغيل البوت" أو "إعادة تشغيل".';
     } else {
-      setPill('warn', 'لسه محتاج إعداد');
-      els.runState.textContent = 'لسه ما اتظبطش';
+      setPill('warn', 'في انتظار الإعداد');
+      els.runState.textContent = 'غير مُعدّ';
       els.runState.className = 'status-value muted';
-      els.runHint.textContent = 'اكتب التوكن والـ ID واضغط "احفظ وشغّل البوت".';
+      els.runHint.textContent = 'اتبع الخطوات بالأعلى وأدخل التوكن والـ ID.';
     }
 
     renderLog(data.log_tail);
@@ -147,9 +148,6 @@
     try {
       const data = await api('/api/status', { method: 'GET' });
       renderStatus(data);
-      if (!quiet && data.configured && data.running) {
-        showAlert('البوت شغّال وجاهز. افتحه على تيليجرام وابعت /start ثم ملف صوتي.', 'success');
-      }
       return data;
     } catch (err) {
       if (!quiet) showAlert(err.message || 'تعذر قراءة الحالة.', 'error');
@@ -171,13 +169,13 @@
   function validateForm(requireToken) {
     const data = readForm();
     if (requireToken && !data.token && !hasSavedToken) {
-      throw new Error('حط توكن البوت الأول (من @BotFather).');
+      throw new Error('يرجى إدخال توكن البوت في الخطوة 1 أولاً.');
     }
     if (!data.owner_id) {
-      throw new Error('حط الـ ID بتاعك عشان البوت يشتغل ليك أنت بس.');
+      throw new Error('يرجى إدخال رقم الـ ID الخاص بك في الخطوة 2.');
     }
     if (!/^\d{4,20}$/.test(data.owner_id)) {
-      throw new Error('الـ ID لازم يكون أرقام فقط. تقدر تجيبه من @userinfobot.');
+      throw new Error('رقم الـ ID يجب أن يكون أرقام صحيحة فقط.');
     }
     return data;
   }
@@ -186,19 +184,19 @@
     if (busy) return;
     try {
       const data = readForm();
-      if (!data.token) throw new Error('اكتب التوكن الأول عشان أتحقق منه.');
+      if (!data.token) throw new Error('اكتب التوكن في الخطوة 1 أولاً.');
       setBusy(els.verifyBtn, true);
       setAllBusy(true);
       showAlert('جاري التحقق من التوكن مع تيليجرام...', 'info');
       const res = await api('/api/verify', { body: { token: data.token } });
       if (res.ok && res.bot) {
-        showAlert('تمام ✅ التوكن شغال. اسم البوت: @' + res.bot.username + (res.bot.first_name ? ' (' + res.bot.first_name + ')' : '') + '. دلوقتي اضغط "احفظ وشغّل البوت".', 'success');
+        showAlert('✅ التوكن سليم! اسم البوت: @' + res.bot.username + '. انتقل للخطوة 2 و3.', 'success');
         els.botCardTitle.textContent = (res.bot.first_name ? res.bot.first_name + ' ' : '') + '(@' + res.bot.username + ')';
-        els.botCardSub.textContent = 'التوكن صحيح. اضغط "احفظ وشغّل البوت" عشان يبدأ يشتغل.';
-        els.botOpenLink.textContent = 'افتح البوت على تيليجرام';
+        els.botCardSub.textContent = 'التوكن صحيح. أكمل الخطوات واحفظ.';
+        els.botOpenLink.textContent = 'فتح البوت';
         els.botOpenLink.href = 'https://t.me/' + res.bot.username;
       } else {
-        showAlert(res.error || 'التوكن مش صحيح.', 'error');
+        showAlert(res.error || 'التوكن غير صحيح.', 'error');
       }
     } catch (err) {
       showAlert(err.message || 'حصل خطأ أثناء التحقق.', 'error');
@@ -208,32 +206,31 @@
     }
   }
 
-  async function onSave(e) {
-    e.preventDefault();
+  async function onSaveAndStart() {
     if (busy) return;
     try {
       const data = validateForm(true);
-      setBusy(els.saveBtn, true);
+      setBusy(els.saveAndStartBtn, true);
       setAllBusy(true);
-      showAlert('جاري حفظ الإعدادات وتشغيل البوت... ثواني.', 'info');
+      showAlert('جاري الحفظ وتشغيل البوت للملفات الكبيرة... ثواني.', 'info');
       const res = await api('/api/save', { body: data });
       if (res.status) renderStatus(res.status);
       if (res.ok) {
         hasSavedToken = true;
         els.token.value = '';
         els.token.placeholder = 'التوكن محفوظ (سيبه فاضي لو مش عايز تغيّره)';
-        showAlert('تم ✅ البوت اشتغل. افتحه على تيليجرام وابعت /start وجرب تبعت ملف صوتي.', 'success');
+        showAlert('🎉 تم حفظ الإعدادات وتشغيل البوت بنجاح! افتحه الآن على تيليجرام وابعت /start ثم أي ملف صوتي ضخم.', 'success');
         await refreshStatus(true);
       } else {
         const tail = (res.log_tail && res.log_tail.length) ? ('\nآخر سطر في السجل: ' + res.log_tail[res.log_tail.length - 1]) : '';
-        showAlert((res.error || 'حصل خطأ أثناء الحفظ/التشغيل.') + tail, 'error');
+        showAlert((res.error || 'حصل خطأ أثناء الحفظ أو التشغيل.') + tail, 'error');
         renderLog(res.log_tail);
       }
     } catch (err) {
       showAlert(err.message || 'حصل خطأ.', 'error');
       if (err.payload && err.payload.log_tail) renderLog(err.payload.log_tail);
     } finally {
-      setBusy(els.saveBtn, false);
+      setBusy(els.saveAndStartBtn, false);
       setAllBusy(false);
     }
   }
@@ -247,7 +244,7 @@
       const res = await api('/api/restart', { body: {} });
       if (res.status) renderStatus(res.status);
       if (res.ok) {
-        showAlert('تمت إعادة تشغيل البوت ✅', 'success');
+        showAlert('تمت إعادة تشغيل البوت بنجاح ✅', 'success');
         await refreshStatus(true);
       } else {
         showAlert(res.error || 'تعذر إعادة التشغيل.', 'error');
@@ -268,7 +265,7 @@
       showAlert('جاري إيقاف البوت...', 'info');
       const res = await api('/api/stop', { body: {} });
       if (res.status) renderStatus(res.status);
-      showAlert('تم إيقاف البوت. تقدر تشغّله تاني في أي وقت.', 'info');
+      showAlert('تم إيقاف البوت.', 'info');
       await refreshStatus(true);
     } catch (err) {
       showAlert(err.message || 'تعذر إيقاف البوت.', 'error');
@@ -285,7 +282,7 @@
       els.toggleToken.textContent = hidden ? 'إخفاء' : 'إظهار';
     });
     els.verifyBtn.addEventListener('click', onVerify);
-    els.form.addEventListener('submit', onSave);
+    els.saveAndStartBtn.addEventListener('click', onSaveAndStart);
     els.refreshBtn.addEventListener('click', () => { showAlert('', ''); refreshStatus(false); });
     els.restartBtn.addEventListener('click', onRestart);
     els.stopBtn.addEventListener('click', onStop);
@@ -293,6 +290,5 @@
 
   bind();
   refreshStatus(true);
-  // تحديث الحالة كل 10 ثواني لو الصفحة مفتوحة.
   setInterval(() => { if (!busy) refreshStatus(true); }, 10000);
 })();

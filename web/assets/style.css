@@ -737,3 +737,39 @@ input:focus-visible { outline: none; }
 .status-row .status-value { text-align: left; }
 
 .details-compact { margin-top: 14px; }
+
+/* تصميم عملي خطوة بخطوة للتدريب العملي */
+.practice-box {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 18px 20px;
+  background: #fbfcfd;
+  border: 1px solid #e7ecf2;
+  border-radius: 14px;
+  margin-bottom: 16px;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+.practice-box:hover { border-color: #d1dbec; box-shadow: 0 4px 16px rgba(0,0,0,0.02); }
+.highlight-box { background: #f2f8fc; border-color: #cde4f2; }
+
+.practice-step-num {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #2296cf;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+  box-shadow: 0 2px 6px rgba(34,150,207,0.25);
+}
+.practice-body { flex: 1; min-width: 0; }
+.practice-title { font-size: 15px; font-weight: 700; color: #1a2330; margin-bottom: 6px; }
+.practice-desc { font-size: 13px; color: #5f6c7c; line-height: 1.85; margin: 0 0 6px; }
+.practice-desc code { background: #eef2f6; padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+.inline-link { font-weight: 600; color: #2296cf; }
