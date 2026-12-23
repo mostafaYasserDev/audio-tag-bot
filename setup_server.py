@@ -49,7 +49,6 @@ DEFAULT_DOWNLOAD_MB = 0
 DEFAULT_UPLOAD_MB = 0
 DEFAULT_TTL_MINUTES = 60
 
-SETUP_TOKEN = secrets.token_urlsafe(24)
 _VERIFIED_TOKENS: dict[str, tuple[float, dict]] = {}
 _IDENTITY_LOCK = threading.Lock()
 _IDENTITY_ATTEMPT_AT = 0.0
@@ -81,6 +80,24 @@ def save_state(state: dict) -> None:
     except OSError:
         pass
     tmp.replace(STATE_PATH)
+
+
+def _load_or_create_setup_token() -> str:
+    """رمز ثابت للصفحة المحلية عبر إعادة التشغيل، عشان ما تقولش «انتهت الجلسة»."""
+    state = load_state()
+    tok = str(state.get("setup_token") or "").strip()
+    if len(tok) >= 16:
+        return tok
+    tok = secrets.token_urlsafe(24)
+    state["setup_token"] = tok
+    try:
+        save_state(state)
+    except OSError:
+        pass
+    return tok
+
+
+SETUP_TOKEN = _load_or_create_setup_token()
 
 
 def read_env_file(path: Path | None = None) -> dict[str, str]:

@@ -8,9 +8,6 @@
     form: $('setupForm'),
     token: $('token'),
     ownerId: $('ownerId'),
-    maxDownload: $('maxDownload'),
-    maxUpload: $('maxUpload'),
-    ttl: $('ttl'),
     toggleToken: $('toggleToken'),
     verifyBtn: $('verifyBtn'),
     saveBtn: $('saveBtn'),
@@ -21,8 +18,7 @@
     statusPill: $('statusPill'),
     statusPillText: $('statusPillText'),
     runState: $('runState'),
-    autoState: $('autoState'),
-    ffmpegState: $('ffmpegState'),
+    runHint: $('runHint'),
     botCardTitle: $('botCardTitle'),
     botCardSub: $('botCardSub'),
     botOpenLink: $('botOpenLink'),
@@ -68,9 +64,18 @@
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (_) {
-      throw new Error('الصفحة المحلية ردّت رد مش مفهوم. جرّب تعمل تحديث للصفحة.');
+      throw new Error('الصفحة المحلية ردّت رد مش مفهوم. اعمل تحديث للصفحة (F5) وجرب تاني.');
+    }
+    if (res.status === 403 && data && /جلسة|انتهت/.test(String(data.error || ''))) {
+      setTimeout(() => window.location.reload(), 600);
+      throw new Error('الصفحة اتجدّدت تلقائياً... جرّب تاني بعد لحظة.');
     }
     if (!res.ok && data && data.error) {
+      const err = new Error(data.error);
+      err.payload = data;
+      throw err;
+    }
+    if (data && data.ok === false && data.error) {
       const err = new Error(data.error);
       err.payload = data;
       throw err;
@@ -103,18 +108,15 @@
     if (!els.ownerId.value && data.owner_ids && data.owner_ids.length) {
       els.ownerId.value = String(data.owner_ids[0]);
     }
-    if (data.max_download_mb !== undefined && data.max_download_mb !== null) els.maxDownload.value = data.max_download_mb;
-    if (data.max_upload_mb !== undefined && data.max_upload_mb !== null) els.maxUpload.value = data.max_upload_mb;
-    if (data.job_ttl_minutes) els.ttl.value = data.job_ttl_minutes;
 
     if (data.bot_username) {
       els.botCardTitle.textContent = (data.bot_name ? data.bot_name + ' ' : '') + '(@' + data.bot_username + ')';
-      els.botCardSub.textContent = 'البوت متصل بالتوكن ده. افتحه على تيليجرام وابعت /start ثم ملف صوتي.';
+      els.botCardSub.textContent = 'البوت جاهز. افتحه على تيليجرام وابعت /start ثم ملف صوتي.';
       els.botOpenLink.textContent = 'افتح البوت على تيليجرام';
       els.botOpenLink.href = data.bot_url || ('https://t.me/' + data.bot_username);
     } else if (data.token_valid) {
       els.botCardTitle.textContent = 'التوكن محفوظ';
-      els.botCardSub.textContent = 'التوكن متحفظ. اضغط "احفظ وشغّل البوت" أو "تحديث الحالة" عشان نجيب اسم البوت.';
+      els.botCardSub.textContent = 'اضغط "احفظ وشغّل البوت" أو "تحديث الحالة" لو الاسم لسه ما ظهرش.';
       els.botOpenLink.textContent = 'افتح BotFather';
       els.botOpenLink.href = 'https://t.me/BotFather';
     }
@@ -123,32 +125,19 @@
       setPill('ok', 'شغّال');
       els.runState.textContent = 'شغّال دلوقتي ✅';
       els.runState.className = 'status-value ok';
+      els.runHint.textContent = data.bot_username
+        ? 'افتح البوت على تيليجرام وابعت /start ثم ملف صوتي.'
+        : 'البوت شغّال. افتحه من تيليجرام وابعت /start.';
     } else if (data.configured) {
       setPill('warn', 'متوقّف');
       els.runState.textContent = 'متوقّف';
       els.runState.className = 'status-value bad';
+      els.runHint.textContent = 'اضغط "احفظ وشغّل البوت" أو "إعادة تشغيل" عشان يشتغل.';
     } else {
       setPill('warn', 'لسه محتاج إعداد');
       els.runState.textContent = 'لسه ما اتظبطش';
       els.runState.className = 'status-value muted';
-    }
-
-    if (data.autostart) {
-      els.autoState.textContent = data.service_label || 'مفعّل';
-      els.autoState.className = 'status-value ok';
-    } else {
-      els.autoState.textContent = data.configured ? 'مؤقت (هيشتغل لحد ما تقفل الجهاز)' : 'هيتفعل بعد أول تشغيل';
-      els.autoState.className = 'status-value muted';
-    }
-
-    if (data.ffmpeg && data.ffmpeg.ok) {
-      const detail = String(data.ffmpeg.detail || 'جاهز');
-      els.ffmpegState.textContent = detail.length > 52 ? ('جاهز ✅ (' + detail.slice(0, 52) + '…)') : ('جاهز ✅');
-      els.ffmpegState.title = detail;
-      els.ffmpegState.className = 'status-value ok';
-    } else {
-      els.ffmpegState.textContent = (data.ffmpeg && data.ffmpeg.error) ? ('مشكلة: ' + data.ffmpeg.error) : 'مش جاهز';
-      els.ffmpegState.className = 'status-value bad';
+      els.runHint.textContent = 'اكتب التوكن والـ ID واضغط "احفظ وشغّل البوت".';
     }
 
     renderLog(data.log_tail);
@@ -159,7 +148,7 @@
       const data = await api('/api/status', { method: 'GET' });
       renderStatus(data);
       if (!quiet && data.configured && data.running) {
-        showAlert('البوت شغّال وجاهز. افتحه على تيليجرام وابعت ملف صوتي.', 'success');
+        showAlert('البوت شغّال وجاهز. افتحه على تيليجرام وابعت /start ثم ملف صوتي.', 'success');
       }
       return data;
     } catch (err) {
@@ -170,18 +159,12 @@
   }
 
   function readForm() {
-    const num = (el, fallback) => {
-      const v = String(el.value ?? '').trim();
-      if (v === '') return fallback;
-      const n = Number(v);
-      return Number.isFinite(n) ? n : fallback;
-    };
     return {
       token: els.token.value.trim(),
       owner_id: els.ownerId.value.trim(),
-      max_download_mb: num(els.maxDownload, 0),
-      max_upload_mb: num(els.maxUpload, 0),
-      job_ttl_minutes: num(els.ttl, 60),
+      max_download_mb: 0,
+      max_upload_mb: 0,
+      job_ttl_minutes: 60,
     };
   }
 
@@ -209,9 +192,9 @@
       showAlert('جاري التحقق من التوكن مع تيليجرام...', 'info');
       const res = await api('/api/verify', { body: { token: data.token } });
       if (res.ok && res.bot) {
-        showAlert('تمام ✅ التوكن شغال. اسم البوت: @' + res.bot.username + (res.bot.first_name ? ' (' + res.bot.first_name + ')' : '') + '. دلوقتي احفظ وشغّل.', 'success');
+        showAlert('تمام ✅ التوكن شغال. اسم البوت: @' + res.bot.username + (res.bot.first_name ? ' (' + res.bot.first_name + ')' : '') + '. دلوقتي اضغط "احفظ وشغّل البوت".', 'success');
         els.botCardTitle.textContent = (res.bot.first_name ? res.bot.first_name + ' ' : '') + '(@' + res.bot.username + ')';
-        els.botCardSub.textContent = 'التوكن صحيح. اضغط "احفظ وشغّل البوت" عشان يبدأ يشتغل ليك.';
+        els.botCardSub.textContent = 'التوكن صحيح. اضغط "احفظ وشغّل البوت" عشان يبدأ يشتغل.';
         els.botOpenLink.textContent = 'افتح البوت على تيليجرام';
         els.botOpenLink.href = 'https://t.me/' + res.bot.username;
       } else {
@@ -239,7 +222,7 @@
         hasSavedToken = true;
         els.token.value = '';
         els.token.placeholder = 'التوكن محفوظ (سيبه فاضي لو مش عايز تغيّره)';
-        showAlert('تم ✅ البوت اتحفظ واشتغل. افتحه على تيليجرام وابعت /start وجرب تبعت ملف صوتي.', 'success');
+        showAlert('تم ✅ البوت اشتغل. افتحه على تيليجرام وابعت /start وجرب تبعت ملف صوتي.', 'success');
         await refreshStatus(true);
       } else {
         const tail = (res.log_tail && res.log_tail.length) ? ('\nآخر سطر في السجل: ' + res.log_tail[res.log_tail.length - 1]) : '';

@@ -712,3 +712,28 @@ input:focus-visible { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* تبسيط الصفحة */
+.layout.single { grid-template-columns: 1fr; }
+.hero-title { margin: 0; font-size: clamp(28px, 4vw, 40px); line-height: 1.2; letter-spacing: -0.02em; color: #17212e; font-weight: 700; }
+.steps { display: flex; flex-direction: column; gap: 14px; margin: 18px 0 18px; }
+.step { display: flex; gap: 14px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid #eceff3; }
+.step:last-child { border-bottom: 0; padding-bottom: 0; }
+.step-num {
+  width: 30px; height: 30px; border-radius: 999px; flex-shrink: 0;
+  background: #eef7fc; color: #238dc0; border: 1px solid #d8ebf6;
+  display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
+}
+.step-title { font-size: 15px; font-weight: 700; color: #223043; margin-bottom: 4px; }
+.step-text { margin: 0; font-size: 13px; color: #5f6d7e; line-height: 1.9; }
+.step-text code { background: #f3f5f8; padding: 1px 6px; border-radius: 6px; font-size: 12px; direction: ltr; display: inline-block; }
+.note { margin: 4px 0 18px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e8eef3; border-radius: 12px; }
+.inline-link { font-weight: 600; }
+
+.status-simple { display: flex; flex-direction: column; gap: 10px; }
+.status-row { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 10px 0; border-bottom: 1px dashed #eaedf1; }
+.status-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.status-row .status-label { min-width: 90px; font-size: 12px; font-weight: 600; color: #6b7888; padding-top: 2px; }
+.status-row .status-value { text-align: left; }
+
+.details-compact { margin-top: 14px; }

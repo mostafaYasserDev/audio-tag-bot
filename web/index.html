@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f6f8fa">
   <title>إعداد بوت تعديل الصوتيات</title>
-  <meta name="description" content="صفحة إعداد محلية بسيطة لتشغيل بوت تيليجرام يعدّل اسم الملف الصوتي والفنان والألبوم والغلاف.">
+  <meta name="description" content="صفحة إعداد محلية بسيطة لتشغيل بوت تيليجرام يعدّل بيانات الملفات الصوتية.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
 </head>
@@ -30,172 +30,123 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <a class="chip-link" href="https://t.me/BotFather" target="_blank" rel="noreferrer noopener">
-          <span class="chip-dot"></span>
-          @BotFather
-        </a>
+        <a class="chip-link" href="https://github.com/mostafaYasserDev/audio-tag-bot" target="_blank" rel="noopener noreferrer">GitHub</a>
       </div>
     </header>
 
-    <main class="layout">
-      <section class="hero panel">
-        <p class="eyebrow">بوت تيليجرام شخصي • مجاني • بدون حدود استخدام</p>
-        <h1>رتّب ملفاتك الصوتية<br><span class="hero-accent">من تيليجرام مباشرة.</span></h1>
-        <p class="hero-lead">
-          البوت ده بيعدّل <strong>اسم المقطع</strong> و<strong>الفنان</strong> و<strong>الألبوم</strong> و<strong>صورة الغلاف</strong>
-          ويرجعلك الملف <strong>MP3</strong> جاهز — بأزرار عربية واضحة تحت خانة الكتابة.
-          الإعداد هنا بيتم على جهازك فقط، والتوكن بتاعك ما بيتبعتش لأي مكان غير تيليجرام.
-        </p>
-
-        <div class="hero-pills">
-          <span class="pill">خصوصية: شغال ليك أنت بس</span>
-          <span class="pill">أزرار عربية تحت الكتابة</span>
-          <span class="pill">يدعم العربي والغلاف</span>
-        </div>
-
-        <div class="steps-card">
-          <div class="steps-title">هتعمل إيه دلوقتي؟</div>
-          <ol class="steps">
-            <li class="step">
-              <span class="step-num">1</span>
-              <div class="step-body">
-                <div class="step-head">اعمل البوت وخد التوكن</div>
-                <div class="step-desc">افتح <a href="https://t.me/BotFather" target="_blank" rel="noreferrer noopener">@BotFather</a> وابعت <code>/newbot</code>، وسمّي البوت، وانسخ التوكن.</div>
-              </div>
-            </li>
-            <li class="step">
-              <span class="step-num">2</span>
-              <div class="step-body">
-                <div class="step-head">اعرف الـ ID بتاعك</div>
-                <div class="step-desc">افتح <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer noopener">@userinfobot</a> واضغط Start — هيبعتلك رقم الـ ID. ده اللي بيخلّي البوت ليك أنت بس.</div>
-              </div>
-            </li>
-            <li class="step">
-              <span class="step-num">3</span>
-              <div class="step-body">
-                <div class="step-head">احفظ وشغّل</div>
-                <div class="step-desc">الصق التوكن والـ ID هنا واضغط <strong>احفظ وشغّل البوت</strong>. بعدها افتح البوت على تيليجرام وابعت أول ملف صوتي.</div>
-              </div>
-            </li>
-          </ol>
-        </div>
-
-        <p class="note">
-          <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <span><strong>عن حجم الملفات:</strong> البوت نفسه <strong>من غير حد</strong>. لكن Bot API السحابي بتاع تيليجرام بيحد الملفات (20 ميجا استقبال / 50 ميجا إرسال). لو عايز ملفات أكبر بجد، شغّل <strong>Telegram Bot API Server محلي</strong> وحط عنوانه في <code>.env</code> (مكتوب في ملف الإعدادات) — وساعتها مفيش حد عملي غير مساحة جهازك.</span>
-        </p>
-      </section>
-
-      <section class="panel setup-panel">
+    <main class="layout single">
+      <section class="setup-panel">
         <div class="panel-head">
           <div>
-            <h2 class="panel-title">الإعداد والتشغيل</h2>
-            <p class="panel-sub">املأ البيانات مرة واحدة — والبوت يفضل شغال.</p>
+            <p class="eyebrow">جاهز في دقيقة</p>
+            <h1 class="hero-title">شغّل البوت على جهازك</h1>
+            <p class="panel-sub">3 خطوات بسيطة، وبعدها ابعت أي ملف صوتي للبوت على تيليجرام.</p>
           </div>
           <div class="status-pill" id="statusPill" data-state="loading">
-            <span class="status-dot"></span>
-            <span id="statusPillText">جاري الفحص...</span>
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="statusPillText">جاري التحقق...</span>
           </div>
+        </div>
+
+        <div class="steps" aria-label="الخطوات">
+          <div class="step">
+            <div class="step-num">1</div>
+            <div class="step-body">
+              <div class="step-title">اعمل بوت وخد التوكن</div>
+              <p class="step-text">افتح <a class="inline-link" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a> في تيليجرام، ابعت <code>/newbot</code>، واتبّع التعليمات لحد ما يطلعلك <b>التوكن</b> (زي <span dir="ltr" style="unicode-bidi:embed">123456:ABC...</span>) — انسخه.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-num">2</div>
+            <div class="step-body">
+              <div class="step-title">اعرف رقم الـ ID بتاعك</div>
+              <p class="step-text">افتح <a class="inline-link" href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer">@userinfobot</a> واضغط Start — هيبعتلك رقم. ده بيخلي البوت <b>يشتغل ليك أنت بس</b>.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div class="step-num">3</div>
+            <div class="step-body">
+              <div class="step-title">الصقهم هنا واضغط تشغيل</div>
+              <p class="step-text">اكتب التوكن والـ ID تحت واضغط <b>«احفظ وشغّل البوت»</b>. بعدها افتح البوت على تيليجرام وابعت <code>/start</code> ثم ملف صوتي.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="note">
+          <svg viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span><strong>ملحوظة عن الملفات الكبيرة:</strong> البوت نفسه من غير حد. لو بتستخدم تيليجرام العادي (السحابي) ممكن يرفض الملفات الكبيرة جداً — وقتها الحل هو تشغيل Bot API محلي (مكتوب في ملف <code>.env.example</code> داخل المشروع).</span>
         </div>
 
         <div id="alert" class="alert" role="status" aria-live="polite"></div>
 
-        <form id="setupForm" class="form" novalidate>
+        <form id="setupForm" class="form" autocomplete="off" spellcheck="false">
           <div class="field">
             <label class="label" for="token">
-              <span>توكن البوت</span>
-              <a class="label-link" href="https://t.me/BotFather" target="_blank" rel="noreferrer noopener">من @BotFather ↗</a>
+              <span>توكن البوت (من BotFather)</span>
+              <a class="label-link" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">افتح @BotFather</a>
             </label>
             <div class="input-wrap">
-              <input id="token" name="token" class="input input-ltr" type="password" autocomplete="off" spellcheck="false" dir="ltr" placeholder="123456789:AA...الصق التوكن هنا" inputmode="text">
+              <input id="token" name="token" class="input input-ltr" type="password" dir="ltr" inputmode="text"
+                placeholder="123456789:AA...الصق التوكن هنا" autocomplete="off">
               <button type="button" class="ghost-btn" id="toggleToken" aria-label="إظهار التوكن">إظهار</button>
             </div>
-            <p class="hint">التوكن بيبان مرة واحدة في BotFather. لو ضاع اعمل <code>/revoke</code> وخد جديد.</p>
+            <p class="hint">لو التوكن متحفظ قبل كده، سيب الخانة فاضية وهيفضل زي ما هو.</p>
           </div>
 
           <div class="field">
             <label class="label" for="ownerId">
-              <span>الـ ID بتاعك (المالك)</span>
-              <a class="label-link" href="https://t.me/userinfobot" target="_blank" rel="noreferrer noopener">من @userinfobot ↗</a>
+              <span>الـ ID بتاعك (عشان البوت يشتغل ليك أنت بس)</span>
+              <a class="label-link" href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer">اعرف الـ ID</a>
             </label>
-            <input id="ownerId" name="ownerId" class="input input-ltr" type="text" autocomplete="off" spellcheck="false" dir="ltr" placeholder="مثال: 123456789" inputmode="numeric">
-            <p class="hint">البوت هيستجيب ليك أنت بس. أي حد تاني هيتقاله إنه بوت خاص.</p>
+            <input id="ownerId" name="ownerId" class="input input-ltr" type="text" dir="ltr" inputmode="numeric"
+              placeholder="مثال: 123456789" autocomplete="off">
           </div>
 
-          <details class="advanced">
-            <summary class="advanced-summary">
-              <span>إعدادات متقدمة (اختياري)</span>
-              <svg class="chev" viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            </summary>
-            <div class="advanced-body">
-              <div class="grid-3">
-                <div class="field">
-                  <label class="label" for="maxDownload">أقصى استقبال (ميجا) — 0 = بدون حد</label>
-                  <input id="maxDownload" class="input input-ltr" type="number" min="0" max="100000" value="0" dir="ltr">
-                </div>
-                <div class="field">
-                  <label class="label" for="maxUpload">أقصى إرسال (ميجا) — 0 = بدون حد</label>
-                  <input id="maxUpload" class="input input-ltr" type="number" min="0" max="100000" value="0" dir="ltr">
-                </div>
-                <div class="field">
-                  <label class="label" for="ttl">مدة حفظ الملف (دقيقة)</label>
-                  <input id="ttl" class="input input-ltr" type="number" min="5" max="1440" value="60" dir="ltr">
-                </div>
-              </div>
-              <p class="hint">خلّيها 0 عشان البوت ما يرفضش أي حجم. لو بتستخدم Bot API السحابي العادي، تيليجرام نفسه ممكن يرفض الملفات الكبيرة — الحل الوحيد لملفات أكبر هو Bot API Server محلي (شوف <code>.env.example</code>).</p>
-            </div>
-          </details>
-
           <div class="actions">
-            <button type="button" class="btn btn-secondary" id="verifyBtn">
-              <span class="btn-label">تحقق من التوكن</span>
-            </button>
             <button type="submit" class="btn btn-primary" id="saveBtn">
               <span class="btn-label">احفظ وشغّل البوت</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="verifyBtn">
+              <span class="btn-label">تحقق من التوكن</span>
             </button>
           </div>
         </form>
 
         <div class="bot-card" id="botCard">
           <div class="bot-card-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.8-.33-4.02-.95L3 20l1.1-5.1A8.5 8.5 0 1 1 21 11.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" width="22" height="22">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
           </div>
           <div class="bot-card-body">
-            <div class="bot-card-title" id="botCardTitle">لسه مفيش بوت متصل</div>
-            <div class="bot-card-sub" id="botCardSub">بعد ما تحفظ التوكن هتلاقي هنا اسم البوت ورابط فتحه.</div>
+            <div class="bot-card-title" id="botCardTitle">لسه مفيش بوت متسجّل</div>
+            <div class="bot-card-sub" id="botCardSub">بعد ما تحفظ التوكن هيظهر هنا زر يفتح البوت على تيليجرام.</div>
           </div>
-          <a id="botOpenLink" class="btn btn-small btn-secondary" href="https://t.me/BotFather" target="_blank" rel="noreferrer noopener">افتح BotFather</a>
+          <a id="botOpenLink" class="btn btn-secondary btn-small" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">افتح BotFather</a>
         </div>
 
         <div class="divider"></div>
 
-        <div class="status-grid">
-          <div class="status-item">
-            <div class="status-label">حالة البوت</div>
-            <div class="status-value" id="runState">—</div>
-          </div>
-          <div class="status-item">
-            <div class="status-label">التشغيل التلقائي</div>
-            <div class="status-value" id="autoState">—</div>
-          </div>
-          <div class="status-item">
-            <div class="status-label">ffmpeg</div>
-            <div class="status-value" id="ffmpegState">—</div>
-          </div>
+        <div class="status-simple">
+          <div class="status-row"><span class="status-label">حالة البوت</span><span id="runState" class="status-value muted">—</span></div>
+          <div class="status-row"><span class="status-label">ملاحظة</span><span id="runHint" class="status-value muted">بعد التشغيل ابعت /start للبوت ثم ملف صوتي.</span></div>
         </div>
 
         <div class="manage-row">
-          <button type="button" class="btn btn-ghost" id="refreshBtn">تحديث الحالة</button>
-          <button type="button" class="btn btn-ghost" id="restartBtn">إعادة تشغيل</button>
-          <button type="button" class="btn btn-ghost danger-text" id="stopBtn">إيقاف البوت</button>
+          <button type="button" class="btn btn-ghost" id="refreshBtn"><span class="btn-label">تحديث الحالة</span></button>
+          <button type="button" class="btn btn-ghost" id="restartBtn"><span class="btn-label">إعادة تشغيل</span></button>
+          <button type="button" class="btn btn-ghost danger-text" id="stopBtn"><span class="btn-label">إيقاف البوت</span></button>
         </div>
 
-        <details class="logs">
+        <details class="logs details-compact">
           <summary class="advanced-summary">
-            <span>سجل التشغيل (آخر سطور)</span>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span>عرض السجل (لو فيه مشكلة)</span>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </summary>
-          <pre class="log-box" id="logBox">مفيش سجل لسه.</pre>
+          <pre id="logBox" class="log-box" dir="ltr">مفيش سجل لسه.</pre>
         </details>
       </section>
     </main>
@@ -204,33 +155,31 @@
       <div class="footer-main">
         <div class="footer-brand">
           <span class="footer-name">مصطفى ياسر</span>
-          <span class="footer-sep">•</span>
-          <span class="footer-muted">أداة بسيطة بتعمل حاجة واحدة كويس.</span>
+          <span class="footer-sep" aria-hidden="true">•</span>
+          <span class="footer-muted">أدوات بسيطة تساعدك تنجز أسرع</span>
         </div>
         <div class="footer-links">
-          <a class="footer-link" href="https://t.me/mostafaYasserDev" target="_blank" rel="noreferrer noopener" title="قناة مصطفى ياسر على تيليجرام">
-            <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M21.8 4.6 2.9 11.9c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.9 5.8c.2.6.1.9.9.9.6 0 .9-.3 1.2-.6l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.6-1.4ZM9 14.9l9.8-6.2c.5-.3.9-.1.6.2l-8.1 7.3-.3 3.4-2-4.7Z"/></svg>
+          <a class="footer-link" href="https://t.me/mostafaYasserDev" target="_blank" rel="noopener noreferrer" title="قناة مصطفى ياسر على تيليجرام">
+            <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M21.5 4.5 2.8 11.7c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.8 5.6c.2.6.1.8.8.8.5 0 .8-.2 1.1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.5-1.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
             <span>قناة مصطفى ياسر</span>
           </a>
-          <a class="footer-link" href="https://github.com/mostafaYasserDev/audio-tag-bot" target="_blank" rel="noreferrer noopener" title="المشروع على GitHub">
-            <svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.61-3.37-1.18-3.37-1.18-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.35 1.09 2.92.83.09-.65.35-1.09.64-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.28.1-2.66 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.8c.85 0 1.7.11 2.5.33 1.9-1.29 2.74-1.02 2.74-1.02.56 1.38.21 2.41.1 2.66.65.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.86v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>
-            <span>GitHub</span>
-          </a>
-          <a class="footer-link" href="https://t.me/almoaledrashdan_bot?start=feedback" target="_blank" rel="noreferrer noopener" title="الدعم والاقتراحات (بوت المعلم رشدان)">
-            <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M12 21s-7-4.4-7-10.2a4.1 4.1 0 0 1 7-2.7 4.1 4.1 0 0 1 7 2.7C19 16.6 12 21 12 21Z" stroke="currentColor" stroke-width="1.6"/></svg>
+          <a class="footer-link" href="https://t.me/almoaledrashdan_bot?start=feedback" target="_blank" rel="noopener noreferrer" title="تواصل / اقتراحات">
+            <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>الدعم والاقتراحات</span>
+          </a>
+          <a class="footer-link" href="https://github.com/mostafaYasserDev" target="_blank" rel="noopener noreferrer" title="GitHub">
+            <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M9 19c-4 1.2-4-2.5-5.5-3m11 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2S17.1 3.3 14 5.4a14.4 14.4 0 0 0-8 0C2.9 3.3 1.9 3.6 1.9 3.6a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 .5 10c0 4.6 2.7 5.7 5.5 6-.5.5-.6 1.1-.5 2.1V22" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>GitHub</span>
           </a>
         </div>
       </div>
-      <p class="footer-note">
-        صفحة الإعداد بتشتغل محلياً على جهازك فقط — لا بتجمع بيانات ولا بتحتاج حسابات خارجية.
-      </p>
+      <p class="footer-note">هذه الصفحة شغالة على جهازك فقط. بياناتك (التوكن والـ ID) بتتحفظ محليًا في ملف <code>.env</code> داخل مجلد المشروع.</p>
     </footer>
   </div>
 
   <script>
     window.SETUP_TOKEN = "__SETUP_TOKEN__";
   </script>
-  <script src="/assets/app.js" defer></script>
+  <script src="/assets/app.js"></script>
 </body>
 </html>
