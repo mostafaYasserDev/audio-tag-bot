@@ -177,6 +177,14 @@ def _env_int(name: str, default: int) -> int:
         raise ConfigError(f"القيمة {name} لازم تكون رقم صحيح.") from exc
 
 
+def _env_size_mb(name: str, default: int) -> int:
+    """0 = بدون حد من جانب البوت (مفيد مع Bot API Server محلي)."""
+    value = _env_int(name, default)
+    if value < 0:
+        raise ConfigError(f"القيمة {name} لازم تكون 0 أو رقم موجب.")
+    return value
+
+
 def parse_owner_ids(raw: str | None) -> tuple[int, ...]:
     """يقرأ أكتر من ID مفصولين بفاصلة أو مسافة (اختياري)."""
     if raw is None or not raw.strip():
@@ -221,8 +229,8 @@ class Config:
 
         config = cls(
             token=token,
-            max_download_mb=max(1, _env_int("MAX_DOWNLOAD_MB", 20)),
-            max_upload_mb=max(1, _env_int("MAX_UPLOAD_MB", 50)),
+            max_download_mb=_env_size_mb("MAX_DOWNLOAD_MB", 0),
+            max_upload_mb=_env_size_mb("MAX_UPLOAD_MB", 0),
             job_ttl_minutes=max(1, _env_int("JOB_TTL_MINUTES", 60)),
             api_base=(os.getenv("TELEGRAM_API_BASE") or "").strip() or None,
             api_file_base=(os.getenv("TELEGRAM_API_FILE_BASE") or "").strip() or None,
@@ -363,6 +371,22 @@ class BotService:
 
 def esc(value: object) -> str:
     return html.escape(str(value), quote=False)
+
+
+def limit_text(config: Config) -> str:
+    recv = "بدون حد من البوت" if config.max_download_mb <= 0 else f"حتى {config.max_download_mb} ميجا"
+    send = "بدون حد من البوت" if config.max_upload_mb <= 0 else f"حتى {config.max_upload_mb} ميجا"
+    using_local = bool(config.api_base or config.api_file_base)
+    note = (
+        "أنت شغّال على Bot API محلي، فحدود تيليجرام السحابية مش هيقفلك."
+        if using_local
+        else "ملحوظة: Bot API السحابي بتاع تيليجرام نفسه بيفرض حدود تقريبية (20 ميجا استقبال / 50 ميجا إرسال). "
+             "لو عايز أحجام أكبر فعلاً، شغّل Telegram Bot API Server محلي وحط TELEGRAM_API_BASE/TELEGRAM_API_FILE_BASE في .env."
+    )
+    return (
+        f"<b>الحدود:</b> استقبال {recv} — إرسال {send} "
+        f"(الغلاف لحد {MAX_COVER_BYTES // (1024 * 1024)} ميجا).\n{note}"
+    )
 
 
 # أزرار الكيبورد الثابتة اللي بتظهر تحت حقل الكتابة.
@@ -549,8 +573,7 @@ def welcome_text(config: Config) -> str:
         "• اضغط «📌 حالة البوت» في أي وقت تعرف فيه بتعدّل أنهي ملف والبوت مستني منك إيه.\n"
         "• لما تخلص الملف اضغط «✅ تم تعديل هذا الملف» عشان البوت يبقى جاهز لملف جديد.\n\n"
         "الصيغ المدعومة: MP3, M4A, OGG, OPUS, FLAC, WAV, AAC وغيرها.\n"
-        f"حد تيليجرام: استقبال حتى {config.max_download_mb} ميجا وإرسال حتى {config.max_upload_mb} ميجا "
-        f"(الغلاف لحد {MAX_COVER_BYTES // (1024 * 1024)} ميجا).\n\n"
+        f"{limit_text(config)}\n\n"
         "اكتب /help للمساعدة."
     )
 
@@ -579,8 +602,7 @@ def help_text(config: Config) -> str:
         "• تقدر تبعت الملف ومعاه كابشن بالشكل: <code>الاسم | الفنان</code> وهيتعدّل فوراً.\n"
         "• زر «🔁 تعديل آخر ملف» بيخليك تعدّل نفس الملف من غير ما تبعته تاني.\n"
         "• الملفات المؤقتة بتتحذف تلقائياً بعد فترة قصيرة.\n\n"
-        f"<b>حدود تيليجرام:</b> استقبال حتى {config.max_download_mb} ميجا وإرسال حتى {config.max_upload_mb} ميجا "
-        f"(والغلاف لحد {MAX_COVER_BYTES // (1024 * 1024)} ميجا).\n\n"
+        f"{limit_text(config)}\n\n"
         "صنع بواسطة <b>مصطفى ياسر</b> — "
         "<a href=\"https://t.me/mostafaYasserDev\">قناتي على تيليجرام</a> • "
         "<a href=\"https://t.me/almoaledrashdan_bot?start=feedback\">الدعم والاقتراحات</a>"
@@ -788,11 +810,11 @@ class BotHandlers:
         key = self._key(message.chat_id, message.from_user.id)
 
         max_bytes = self.config.max_download_mb * 1024 * 1024
-        if media.file_size is not None and media.file_size > max_bytes:
+        if self.config.max_download_mb > 0 and media.file_size is not None and media.file_size > max_bytes:
             await message.reply_text(
-                f"⚠️ الملف حجمه {format_size(media.file_size)}، والحد الأقصى للاستقبال "
+                f"⚠️ الملف حجمه {format_size(media.file_size)}، والحد اللي متحدد في إعدادات البوت للاستقبال "
                 f"{self.config.max_download_mb} ميجا.\n"
-                "ممكن تضغط الملف أو تقصّه وتبعته تاني؛ الملف الحالي زي ما هو مش هيتغير.",
+                "زود MAX_DOWNLOAD_MB أو خليها 0 (لو شغّال Bot API محلي)؛ الملف الحالي زي ما هو مش هيتغير.",
                 reply_markup=main_keyboard(),
             )
             return
@@ -822,11 +844,17 @@ class BotHandlers:
             except BadRequest as exc:
                 logger.info("get_file failed: %s", exc)
                 if "too big" in str(exc).lower():
-                    text = (
-                        "⚠️ الملف أكبر من الحد المسموح لتيليجرام "
-                        f"(الحد الحالي للاستقبال {self.config.max_download_mb} ميجا). "
-                        "ممكن تضغط الملف أو تقصّه وتبعته تاني."
-                    )
+                    if self.config.api_base or self.config.api_file_base:
+                        text = (
+                            "⚠️ تيليجرام/سيرفر Bot API رفض استلام الملف لأنه أكبر من الحد المتاح. "
+                            "راجع إعدادات Bot API المحلي (limits) أو جرّب ملف أصغر."
+                        )
+                    else:
+                        text = (
+                            "⚠️ الملف كبير على Bot API السحابي بتاع تيليجرام (الحد الافتراضي 20 ميجا للاستقبال).\n"
+                            "أنا من جانبي مش حاطط حد — لكن عشان تستقبل ملفات أكبر فعلاً لازم تشغّل Telegram Bot API Server محلي "
+                            "وتحط TELEGRAM_API_BASE / TELEGRAM_API_FILE_BASE في .env."
+                        )
                 else:
                     text = "⚠️ مش قادر أستلم الملف من تيليجرام. ابعت الملف تاني."
                 await safe_edit_message(status, text)
@@ -849,10 +877,10 @@ class BotHandlers:
                 return
 
             actual_size = input_path.stat().st_size
-            if actual_size > max_bytes:
+            if self.config.max_download_mb > 0 and actual_size > max_bytes:
                 await safe_edit_message(
                     status,
-                    f"⚠️ الملف حجمه {format_size(actual_size)}، والحد الأقصى "
+                    f"⚠️ الملف حجمه {format_size(actual_size)}، والحد اللي متحدد في إعدادات البوت للاستقبال "
                     f"{self.config.max_download_mb} ميجا.",
                 )
                 return
@@ -1378,11 +1406,11 @@ class BotHandlers:
             )
 
             output_size = output_path.stat().st_size
-            if output_size > upload_limit:
+            if self.config.max_upload_mb > 0 and output_size > upload_limit:
                 raise AudioEditError(
-                    f"الملف بعد التعديل حجمه {format_size(output_size)}، وده أكبر من حد "
-                    f"الإرسال في تيليجرام ({self.config.max_upload_mb} ميجا). "
-                    "ممكن تقصّ الملف أو تضغطه وتجرّب تاني."
+                    f"الملف بعد التعديل حجمه {format_size(output_size)}، وده أكبر من الحد اللي متحدد في إعدادات البوت "
+                    f"({self.config.max_upload_mb} ميجا). "
+                    "زود MAX_UPLOAD_MB أو خليها 0 (لو شغّال Bot API محلي)، أو قصّ الملف وجرّب تاني."
                 )
 
             job.title = title
@@ -1435,8 +1463,14 @@ class BotHandlers:
             logger.warning("send_audio failed: %s", exc)
             await safe_delete_message(status)
             await message.reply_text(
-                "⚠️ تيليجرام رفض إرسال الملف بعد التعديل. اتأكد إن حجمه أقل من "
-                f"{self.config.max_upload_mb} ميجا وجرّب تاني." + current_file_note(job),
+                "⚠️ تيليجرام رفض إرسال الملف بعد التعديل. "
+                + (
+                    f"الحد المحدد في الإعدادات {self.config.max_upload_mb} ميجا. "
+                    if self.config.max_upload_mb > 0
+                    else "ده غالباً بسبب حد Bot API السحابي بتاع تيليجرام. "
+                         "لو عايز تبعت ملفات أكبر، شغّل Telegram Bot API Server محلي وحط TELEGRAM_API_BASE/TELEGRAM_API_FILE_BASE. "
+                )
+                + "جرّب تاني." + current_file_note(job),
                 parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )

@@ -45,8 +45,8 @@ TOKEN_RE = re.compile(r"^\d+:[A-Za-z0-9_-]{20,}$")
 OWNER_RE = re.compile(r"^\d{4,20}$")
 
 MAX_BODY_BYTES = 64 * 1024
-DEFAULT_DOWNLOAD_MB = 20
-DEFAULT_UPLOAD_MB = 50
+DEFAULT_DOWNLOAD_MB = 0
+DEFAULT_UPLOAD_MB = 0
 DEFAULT_TTL_MINUTES = 60
 
 SETUP_TOKEN = secrets.token_urlsafe(24)
@@ -1055,14 +1055,14 @@ class SetupHandler(BaseHTTPRequestHandler):
         max_download = parse_positive_int(
             data.get("max_download_mb", DEFAULT_DOWNLOAD_MB),
             "أقصى حجم للاستقبال",
-            1,
-            2000,
+            0,
+            100000,
         )
         max_upload = parse_positive_int(
             data.get("max_upload_mb", DEFAULT_UPLOAD_MB),
             "أقصى حجم للإرسال",
-            1,
-            2000,
+            0,
+            100000,
         )
         ttl = parse_positive_int(
             data.get("job_ttl_minutes", DEFAULT_TTL_MINUTES),

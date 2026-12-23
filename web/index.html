@@ -82,7 +82,7 @@
 
         <p class="note">
           <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <span><strong>ملحوظة مهمة عن الحجم:</strong> حدود تيليجرام للبوتات العادية هي استقبال لحد 20 ميجا وإرسال لحد 50 ميجا لكل ملف (وتقدر تغيّرهم من الإعدادات المتقدمة لو شغّلت Bot API محلي).</span>
+          <span><strong>عن حجم الملفات:</strong> البوت نفسه <strong>من غير حد</strong>. لكن Bot API السحابي بتاع تيليجرام بيحد الملفات (20 ميجا استقبال / 50 ميجا إرسال). لو عايز ملفات أكبر بجد، شغّل <strong>Telegram Bot API Server محلي</strong> وحط عنوانه في <code>.env</code> (مكتوب في ملف الإعدادات) — وساعتها مفيش حد عملي غير مساحة جهازك.</span>
         </p>
       </section>
 
@@ -130,19 +130,19 @@
             <div class="advanced-body">
               <div class="grid-3">
                 <div class="field">
-                  <label class="label" for="maxDownload">أقصى استقبال (ميجا)</label>
-                  <input id="maxDownload" class="input input-ltr" type="number" min="1" max="20" value="20" dir="ltr">
+                  <label class="label" for="maxDownload">أقصى استقبال (ميجا) — 0 = بدون حد</label>
+                  <input id="maxDownload" class="input input-ltr" type="number" min="0" max="100000" value="0" dir="ltr">
                 </div>
                 <div class="field">
-                  <label class="label" for="maxUpload">أقصى إرسال (ميجا)</label>
-                  <input id="maxUpload" class="input input-ltr" type="number" min="1" max="50" value="50" dir="ltr">
+                  <label class="label" for="maxUpload">أقصى إرسال (ميجا) — 0 = بدون حد</label>
+                  <input id="maxUpload" class="input input-ltr" type="number" min="0" max="100000" value="0" dir="ltr">
                 </div>
                 <div class="field">
                   <label class="label" for="ttl">مدة حفظ الملف (دقيقة)</label>
                   <input id="ttl" class="input input-ltr" type="number" min="5" max="1440" value="60" dir="ltr">
                 </div>
               </div>
-              <p class="hint">الافتراضي مناسب لتيليجرام العادي. لو عندك Bot API Server محلي تقدر تزود الحدود.</p>
+              <p class="hint">خلّيها 0 عشان البوت ما يرفضش أي حجم. لو بتستخدم Bot API السحابي العادي، تيليجرام نفسه ممكن يرفض الملفات الكبيرة — الحل الوحيد لملفات أكبر هو Bot API Server محلي (شوف <code>.env.example</code>).</p>
             </div>
           </details>
 

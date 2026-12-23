@@ -103,8 +103,8 @@
     if (!els.ownerId.value && data.owner_ids && data.owner_ids.length) {
       els.ownerId.value = String(data.owner_ids[0]);
     }
-    if (data.max_download_mb) els.maxDownload.value = data.max_download_mb;
-    if (data.max_upload_mb) els.maxUpload.value = data.max_upload_mb;
+    if (data.max_download_mb !== undefined && data.max_download_mb !== null) els.maxDownload.value = data.max_download_mb;
+    if (data.max_upload_mb !== undefined && data.max_upload_mb !== null) els.maxUpload.value = data.max_upload_mb;
     if (data.job_ttl_minutes) els.ttl.value = data.job_ttl_minutes;
 
     if (data.bot_username) {
@@ -170,12 +170,18 @@
   }
 
   function readForm() {
+    const num = (el, fallback) => {
+      const v = String(el.value ?? '').trim();
+      if (v === '') return fallback;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fallback;
+    };
     return {
       token: els.token.value.trim(),
       owner_id: els.ownerId.value.trim(),
-      max_download_mb: Number(els.maxDownload.value || 20),
-      max_upload_mb: Number(els.maxUpload.value || 50),
-      job_ttl_minutes: Number(els.ttl.value || 60),
+      max_download_mb: num(els.maxDownload, 0),
+      max_upload_mb: num(els.maxUpload, 0),
+      job_ttl_minutes: num(els.ttl, 60),
     };
   }
 
