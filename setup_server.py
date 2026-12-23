@@ -907,9 +907,11 @@ class SetupHandler(BaseHTTPRequestHandler):
     server_version = "AudioTagSetup/1.0"
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        # نسكت لوج الطلبات العادي عشان التيرمينال يفضل نضيف.
-        return
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:  # noqa: A002
+        if code == 501:
+            self._send_json({"ok": False, "error": f"طلب غير صالح أو غير مدعوم ({message or '501'})."}, status=400)
+            return
+        super().send_error(code, message, explain)
 
     # ---- helpers ----
 
@@ -1022,6 +1024,11 @@ class SetupHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "lines": tail_log(120), "status": get_status()})
             return
 
+        # لو طلب GET وصل على مسارات POST بالخطأ، نعالجه بأمان بدل 501
+        if path in ("/api/verify", "/api/save", "/api/start", "/api/stop", "/api/restart"):
+            self._send_json({"ok": False, "error": "يرجى استخدام POST بدلاً من GET لهذا المسار."}, status=400)
+            return
+
         self._send_json({"ok": False, "error": "المسار غير موجود."}, status=404)
 
     # ---- POST ----
@@ -1029,17 +1036,6 @@ class SetupHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path
-
-        # لو المتصفح بعت GET بالخطأ على مسار API، نعالجه بأمان بدل 501
-        if self.command == "GET":
-            if path == "/api/status":
-                self.do_GET()
-                return
-            if path == "/api/logs":
-                self.do_GET()
-                return
-            self._send_json({"ok": False, "error": "طلب غير صالح (GET بدلاً من POST)."}, status=400)
-            return
 
         if not self._authorized():
             self._send_json({"ok": False, "error": "جلسة الصفحة انتهت. اعمل تحديث للصفحة."}, status=403)
