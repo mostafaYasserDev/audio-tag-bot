@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# أمر التثبيت والتشغيل السريع (Linux / macOS)
+# الاستخدام:
+#   curl -fsSL https://raw.githubusercontent.com/mostafaYasserDev/audio-tag-bot/main/install.sh | bash
+set -euo pipefail
+
+REPO_URL="https://github.com/mostafaYasserDev/audio-tag-bot.git"
+TARGET_DIR="${AUDIO_TAG_BOT_DIR:-$HOME/audio-tag-bot}"
+REPO_RAW="https://raw.githubusercontent.com/mostafaYasserDev/audio-tag-bot/main"
+
+say() { printf '%s\n' "$*"; }
+warn() { printf '⚠️  %s\n' "$*" >&2; }
+die() { printf '❌ %s\n' "$*" >&2; exit 1; }
+
+need_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && need_cmd sudo; then
+  SUDO="sudo"
+fi
+
+detect_pm() {
+  if need_cmd apt-get; then echo "apt"
+  elif need_cmd dnf; then echo "dnf"
+  elif need_cmd yum; then echo "yum"
+  elif need_cmd pacman; then echo "pacman"
+  elif need_cmd zypper; then echo "zypper"
+  elif need_cmd apk; then echo "apk"
+  elif need_cmd brew; then echo "brew"
+  else echo "none"
+  fi
+}
+
+install_packages() {
+  local pm="$1"
+  shift
+  [ "$#" -eq 0 ] && return 0
+  case "$pm" in
+    apt)
+      $SUDO apt-get update -y >/dev/null 2>&1 || $SUDO apt-get update -y || true
+      $SUDO apt-get install -y "$@" ;;
+    dnf) $SUDO dnf install -y "$@" ;;
+    yum) $SUDO yum install -y "$@" ;;
+    pacman) $SUDO pacman -Sy --noconfirm "$@" ;;
+    zypper) $SUDO zypper --non-interactive install "$@" ;;
+    apk) $SUDO apk add --no-cache "$@" ;;
+    brew) brew install "$@" ;;
+    *) return 1 ;;
+  esac
+}
+
+ensure_python() {
+  if need_cmd python3; then return 0; fi
+  say "🐍 Python 3 مش موجود — بحاول أثبته..."
+  local pm; pm="$(detect_pm)"
+  case "$pm" in
+    apt) install_packages apt python3 python3-venv python3-pip ca-certificates curl git || true ;;
+    dnf) install_packages dnf python3 python3-pip ca-certificates curl git || true ;;
+    yum) install_packages yum python3 python3-pip ca-certificates curl git || true ;;
+    pacman) install_packages pacman python python-pip ca-certificates curl git || true ;;
+    zypper) install_packages zypper python3 python3-pip ca-certificates curl git || true ;;
+    apk) install_packages apk python3 py3-pip ca-certificates curl git || true ;;
+    brew) install_packages brew python git || true ;;
+    *) ;;
+  esac
+  need_cmd python3 || die "مش قادر أثبت Python 3 تلقائياً. ثبّته بنفسك وجرب تاني."
+}
+
+ensure_venv_support() {
+  # بعض توزيعات Debian/Ubuntu بتفصل ensurepip/venv
+  if python3 -m venv --help >/dev/null 2>&1; then
+    # اختبار فعلي سريع
+    local tmp="/tmp/.atb-venv-test-$$"
+    if python3 -m venv "$tmp" >/dev/null 2>&1; then
+      rm -rf "$tmp"
+      return 0
+    fi
+    rm -rf "$tmp" 2>/dev/null || true
+  fi
+  say "📦 تجهيز دعم venv/pip لـ Python..."
+  local pm; pm="$(detect_pm)"
+  case "$pm" in
+    apt) install_packages apt python3-venv python3-pip || true ;;
+    dnf|yum) install_packages "$pm" python3-pip || true ;;
+    pacman) install_packages pacman python-pip || true ;;
+    zypper) install_packages zypper python3-pip || true ;;
+    apk) install_packages apk py3-pip || true ;;
+    *) ;;
+  esac
+}
+
+ensure_ffmpeg() {
+  if need_cmd ffmpeg; then
+    say "✅ ffmpeg موجود."
+    return 0
+  fi
+  say "🎬 ffmpeg مش موجود — بحاول أثبته..."
+  local pm; pm="$(detect_pm)"
+  case "$pm" in
+    apt) install_packages apt ffmpeg || true ;;
+    dnf)
+      install_packages dnf ffmpeg || {
+        $SUDO dnf install -y epel-release >/dev/null 2>&1 || true
+        $SUDO dnf install -y --allowerasing ffmpeg || true
+      } ;;
+    yum)
+      install_packages yum ffmpeg || {
+        $SUDO yum install -y epel-release >/dev/null 2>&1 || true
+        $SUDO yum install -y ffmpeg || true
+      } ;;
+    pacman) install_packages pacman ffmpeg || true ;;
+    zypper) install_packages zypper ffmpeg || true ;;
+    apk) install_packages apk ffmpeg || true ;;
+    brew) install_packages brew ffmpeg || true ;;
+    *) ;;
+  esac
+  if need_cmd ffmpeg; then
+    say "✅ تم تثبيت ffmpeg."
+  else
+    warn "مش قادر أثبت ffmpeg تلقائياً. البوت محتاج ffmpeg عشان يعدّل الصوت. ثبّته يدوياً بعدين."
+  fi
+}
+
+fetch_repo() {
+  if [ -f "bot.py" ] && [ -f "setup_server.py" ]; then
+    say "📁 شغّال من جوه مجلد المشروع."
+    return 0
+  fi
+
+  if need_cmd git; then
+    if [ -d "$TARGET_DIR/.git" ]; then
+      say "🔄 تحديث المشروع الموجود في $TARGET_DIR ..."
+      git -C "$TARGET_DIR" pull --ff-only origin main 2>/dev/null || git -C "$TARGET_DIR" pull --ff-only || true
+    else
+      say "📥 تنزيل المشروع في $TARGET_DIR ..."
+      git clone --depth 1 "$REPO_URL" "$TARGET_DIR"
+    fi
+    cd "$TARGET_DIR"
+    return 0
+  fi
+
+  # بدون git: نزّل zip
+  say "📥 git مش موجود — هننزّل المشروع كملف zip..."
+  local pm; pm="$(detect_pm)"
+  need_cmd curl || install_packages "$pm" curl ca-certificates || true
+  need_cmd unzip || install_packages "$pm" unzip || true
+  need_cmd curl || die "محتاج curl أو git عشان أنزّل المشروع."
+  need_cmd unzip || die "محتاج unzip أو git عشان أفك المشروع."
+
+  local tmpzip="/tmp/audio-tag-bot-$$.zip"
+  curl -fsSL "https://github.com/mostafaYasserDev/audio-tag-bot/archive/refs/heads/main.zip" -o "$tmpzip"
+  rm -rf "${TARGET_DIR}.tmp" 2>/dev/null || true
+  mkdir -p "${TARGET_DIR}.tmp"
+  unzip -q "$tmpzip" -d "${TARGET_DIR}.tmp"
+  rm -f "$tmpzip"
+  local extracted
+  extracted="$(find "${TARGET_DIR}.tmp" -maxdepth 1 -type d -name 'audio-tag-bot-*' | head -n 1)"
+  [ -n "$extracted" ] || die "فشل فك ملف المشروع."
+  rm -rf "$TARGET_DIR" 2>/dev/null || true
+  mv "$extracted" "$TARGET_DIR"
+  rm -rf "${TARGET_DIR}.tmp"
+  cd "$TARGET_DIR"
+}
+
+setup_venv() {
+  say "🧪 تجهيز بيئة Python..."
+  if [ ! -x ".venv/bin/python" ]; then
+    python3 -m venv .venv || {
+      ensure_venv_support
+      rm -rf .venv
+      python3 -m venv .venv
+    }
+  fi
+  .venv/bin/python -m pip install --upgrade pip >/dev/null 2>&1 || .venv/bin/python -m pip install --upgrade pip || true
+  .venv/bin/python -m pip install -r requirements.txt
+}
+
+open_browser() {
+  local url="$1"
+  ( sleep 2
+    if need_cmd xdg-open; then xdg-open "$url" >/dev/null 2>&1 || true
+    elif need_cmd open; then open "$url" >/dev/null 2>&1 || true
+    elif need_cmd sensible-browser; then sensible-browser "$url" >/dev/null 2>&1 || true
+    fi
+  ) &
+}
+
+main() {
+  say ""
+  say "══════════════════════════════════════════════"
+  say "  🎵  بوت تعديل بيانات الملفات الصوتية"
+  say "     تثبيت وتشغيل تلقائي (Linux/macOS)"
+  say "══════════════════════════════════════════════"
+  say ""
+
+  ensure_python
+  ensure_venv_support
+  ensure_ffmpeg
+  fetch_repo
+  setup_venv
+
+  local port="${SETUP_PORT:-8765}"
+  local url="http://127.0.0.1:${port}/"
+  say ""
+  say "✅ كل حاجة جاهزة."
+  say "🌐 هفتح صفحة الإعداد على: ${url}"
+  say "   (لو ما فتحتش تلقائياً، افتح الرابط ده في المتصفح)"
+  say ""
+  open_browser "$url"
+  exec .venv/bin/python setup_server.py --port "$port" --no-open
+}
+
+main "$@"

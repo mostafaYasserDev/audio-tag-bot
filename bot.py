@@ -38,10 +38,12 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.error import BadRequest, RetryAfter, TelegramError
 from telegram.ext import (
     Application,
+    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 
@@ -73,6 +75,23 @@ logging.basicConfig(
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("audio-tag-bot")
+
+
+def _setup_file_logging() -> None:
+    """إضافة ملف لوج اختياري (بيستخدمه سيرفر الإعداد والتشغيل في الخلفية)."""
+    log_file = (os.getenv("BOT_LOG_FILE") or "").strip()
+    if not log_file:
+        return
+    try:
+        handler = logging.FileHandler(log_file, encoding="utf-8")
+    except OSError as exc:
+        logger.warning("تعذر فتح ملف اللوج %s: %s", log_file, exc)
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.getLogger().addHandler(handler)
+
+
+_setup_file_logging()
 
 AUDIO_EXTENSIONS = {
     ".mp3",
@@ -158,6 +177,25 @@ def _env_int(name: str, default: int) -> int:
         raise ConfigError(f"القيمة {name} لازم تكون رقم صحيح.") from exc
 
 
+def parse_owner_ids(raw: str | None) -> tuple[int, ...]:
+    """يقرأ أكتر من ID مفصولين بفاصلة أو مسافة (اختياري)."""
+    if raw is None or not raw.strip():
+        return ()
+    ids: list[int] = []
+    for part in re.split(r"[\s,;]+", raw.strip()):
+        if not part:
+            continue
+        if not re.fullmatch(r"\d{4,20}", part):
+            raise ConfigError(
+                "OWNER_ID لازم يكون رقم ID حسابك على تيليجرام (أرقام فقط)، "
+                "ممكن تجيبه من @userinfobot على تيليجرام."
+            )
+        value = int(part)
+        if value not in ids:
+            ids.append(value)
+    return tuple(ids)
+
+
 @dataclass(frozen=True)
 class Config:
     token: str
@@ -166,6 +204,7 @@ class Config:
     job_ttl_minutes: int = 60
     api_base: str | None = None
     api_file_base: str | None = None
+    owner_ids: tuple[int, ...] = ()
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -187,6 +226,7 @@ class Config:
             job_ttl_minutes=max(1, _env_int("JOB_TTL_MINUTES", 60)),
             api_base=(os.getenv("TELEGRAM_API_BASE") or "").strip() or None,
             api_file_base=(os.getenv("TELEGRAM_API_FILE_BASE") or "").strip() or None,
+            owner_ids=parse_owner_ids(os.getenv("OWNER_ID") or os.getenv("OWNER_IDS")),
         )
         return config
 
@@ -273,6 +313,16 @@ class BotService:
             self.last_jobs.pop(user_id, None)
         return job
 
+    async def forget_job(self, user_id: int, job_id: str) -> None:
+        """إنهاء التعامل مع ملف: مسح حالته وحذف ملفاته المؤقتة فوراً."""
+        for key in [k for k, state in self.states.items() if k[1] == user_id and state.job_id == job_id]:
+            self.states.pop(key, None)
+        if self.last_jobs.get(user_id) == job_id:
+            self.last_jobs.pop(user_id, None)
+        job = self.jobs.pop(job_id, None)
+        if job is not None:
+            await asyncio.to_thread(shutil.rmtree, job.work_dir, True)
+
     async def cleanup_expired(self, *, force: bool = False) -> None:
         now = time.time()
         expired_ids = [
@@ -323,6 +373,8 @@ BTN_ALBUM = "💿 تعديل الألبوم"
 BTN_COVER = "🖼 تغيير الغلاف"
 BTN_REMOVE_COVER = "🗑 حذف الغلاف"
 BTN_AGAIN = "🔁 تعديل آخر ملف"
+BTN_STATUS = "📌 حالة البوت"
+BTN_DONE = "✅ تم تعديل هذا الملف"
 BTN_HELP = "ℹ️ المساعدة"
 BTN_CANCEL = "❌ إلغاء"
 
@@ -334,8 +386,18 @@ MENU_ACTIONS = {
     BTN_COVER: "cover",
     BTN_REMOVE_COVER: "removecover",
     BTN_AGAIN: "again",
+    BTN_STATUS: "status",
+    BTN_DONE: "done",
     BTN_HELP: "help",
     BTN_CANCEL: "cancel",
+}
+
+MODE_WAITING = {
+    "title": "مستني منك اسم المقطع الجديد ✏️",
+    "artist": "مستني منك اسم الفنان الجديد 🎤",
+    "both": "مستني منك الاسم والفنان مع بعض ✏️🎤",
+    "album": "مستني منك اسم الألبوم الجديد 💿",
+    "cover": "مستني منك صورة الغلاف الجديدة 🖼",
 }
 
 
@@ -346,7 +408,8 @@ def main_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(BTN_TITLE), KeyboardButton(BTN_ARTIST)],
             [KeyboardButton(BTN_BOTH), KeyboardButton(BTN_ALBUM)],
             [KeyboardButton(BTN_COVER), KeyboardButton(BTN_REMOVE_COVER)],
-            [KeyboardButton(BTN_AGAIN), KeyboardButton(BTN_HELP)],
+            [KeyboardButton(BTN_AGAIN), KeyboardButton(BTN_STATUS)],
+            [KeyboardButton(BTN_DONE), KeyboardButton(BTN_HELP)],
             [KeyboardButton(BTN_CANCEL)],
         ],
         resize_keyboard=True,
@@ -355,10 +418,54 @@ def main_keyboard() -> ReplyKeyboardMarkup:
     )
 
 
-def preview_text(job: Job, footer: str | None = None) -> str:
-    footer = footer or "✍️ اكتب الاسم الجديد في رسالة، أو اختار من الأزرار اللي تحت 👇"
+def file_display_name(job: Job) -> str:
+    return job.original_name or "رسالة صوتية"
+
+
+def current_file_note(job: Job) -> str:
     return (
-        "🎵 <b>وصلني المقطع!</b>\n\n"
+        f"\n\n📌 <b>الملف الحالي:</b> {esc(file_display_name(job))}\n"
+        f"🎵 <b>الاسم:</b> {esc(job.title)}"
+    )
+
+
+def status_text(job: Job | None, state: EditState | None) -> str:
+    """رسالة حالة واضحة: بنعدّل أنهي ملف، أو جاهزين لملف جديد."""
+    if job is not None and state is not None and state.job_id == job.id:
+        waiting = MODE_WAITING.get(state.mode, "مستني منك القيمة الجديدة ✍️")
+        return (
+            f"📌 <b>الملف الحالي:</b> {esc(file_display_name(job))}\n"
+            f"🎵 <b>الاسم:</b> {esc(job.title)}\n"
+            f"🎤 <b>الفنان:</b> {esc(job.artist or 'غير معروف')}\n"
+            f"💿 <b>الألبوم:</b> {esc(job.album or 'غير موجود')}\n"
+            f"🖼 <b>الغلاف:</b> {'موجود' if job.info.cover else 'مش موجود'}\n\n"
+            f"📝 <b>الحالة:</b> {waiting}\n"
+            "استخدم الأزرار اللي تحت أو اكتب القيمة الجديدة مباشرة، أو اضغط ❌ إلغاء."
+        )
+    if job is not None:
+        return (
+            f"📌 <b>آخر ملف:</b> {esc(file_display_name(job))}\n"
+            f"🎵 <b>الاسم:</b> {esc(job.title)}\n"
+            f"🎤 <b>الفنان:</b> {esc(job.artist or 'غير معروف')}\n"
+            f"💿 <b>الألبوم:</b> {esc(job.album or 'غير موجود')}\n"
+            f"🖼 <b>الغلاف:</b> {'موجود' if job.info.cover else 'مش موجود'}\n\n"
+            "✅ <b>الحالة:</b> جاهز لاستقبال ملف جديد.\n"
+            "ابعت ملف صوتي جديد، أو اضغط 🔁 تعديل آخر ملف، أو ✅ تم تعديل هذا الملف لإنهاء الملف الحالي."
+        )
+    return (
+        "✅ <b>الحالة:</b> جاهز لاستقبال ملف جديد.\n"
+        "ابعت ملف صوتي أو رسالة صوتية وهبدأ معاك على طول."
+    )
+
+
+def preview_text(job: Job, footer: str | None = None) -> str:
+    footer = footer or (
+        "📝 <b>الحالة:</b> مستني منك اسم المقطع الجديد ✏️\n"
+        "✍️ اكتب الاسم الجديد في رسالة، أو اختار من الأزرار اللي تحت 👇"
+    )
+    return (
+        f"📌 <b>الملف الحالي:</b> {esc(file_display_name(job))}\n\n"
+        "🎵 <b>وصلني المقطع!</b>\n"
         f"<b>الاسم الحالي:</b> {esc(job.title)}\n"
         f"<b>الفنان الحالي:</b> {esc(job.artist or 'غير معروف')}\n"
         f"<b>الألبوم الحالي:</b> {esc(job.album or 'غير موجود')}\n"
@@ -404,19 +511,27 @@ def again_keyboard(job_id: str) -> InlineKeyboardMarkup:
 
 def result_caption(job: Job) -> str:
     return (
-        "✅ <b>تم تعديل الملف الصوتي</b>\n\n"
+        "✅ <b>تم تعديل الملف الصوتي</b>\n"
+        f"📌 <b>الملف:</b> {esc(file_display_name(job))}\n\n"
         f"🎵 <b>الاسم:</b> {esc(job.title)}\n"
         f"🎤 <b>الفنان:</b> {esc(job.artist or 'غير معروف')}\n"
         f"💿 <b>الألبوم:</b> {esc(job.album or 'غير موجود')}\n"
         f"⏱ <b>المدة:</b> {esc(format_duration(job.duration))}\n\n"
-        "لو عايز تعدّل أي حاجة تانية، استخدم الأزرار اللي تحت 👇"
+        "📝 <b>الحالة:</b> الملف جاهز ✅\n"
+        "تقدر تعدّله تاني من 🔁 تعديل آخر ملف، أو تبعت ملف جديد، أو اضغط ✅ تم تعديل هذا الملف."
     )
 
 
 def welcome_text(config: Config) -> str:
+    owner_note = (
+        "🔒 <b>البوت ده خاص بيك انت بس</b> — أي حد تاني مش هيقدر يستخدمه.\n\n"
+        if config.owner_ids
+        else ""
+    )
     return (
         "أهلاً بيك! 👋\n\n"
-        "أنا بوت <b>تعديل بيانات الملفات الصوتية</b> 🎵\n"
+        + owner_note
+        + "أنا بوت <b>تعديل بيانات الملفات الصوتية</b> 🎵\n"
         "ابعتلي أي ملف صوتي أو رسالة صوتية، وهحوّلها لملف MP3 وأعدّل:\n"
         "• <b>اسم المقطع</b>\n"
         "• <b>اسم الفنان</b>\n"
@@ -430,9 +545,12 @@ def welcome_text(config: Config) -> str:
         "3️⃣ أو اكتب القيمة الجديدة على طول في رسالة.\n\n"
         "<b>طرق سريعة:</b>\n"
         "• مع الملف نفسه اكتب في الكابشن: <code>الاسم | الفنان</code>\n"
-        "• بعد التعديل اضغط «🔁 تعديل آخر ملف» من الأزرار تحت عشان تعدّل نفس الملف من غير ما تبعته تاني.\n\n"
+        "• بعد التعديل اضغط «🔁 تعديل آخر ملف» من الأزرار تحت عشان تعدّل نفس الملف من غير ما تبعته تاني.\n"
+        "• اضغط «📌 حالة البوت» في أي وقت تعرف فيه بتعدّل أنهي ملف والبوت مستني منك إيه.\n"
+        "• لما تخلص الملف اضغط «✅ تم تعديل هذا الملف» عشان البوت يبقى جاهز لملف جديد.\n\n"
         "الصيغ المدعومة: MP3, M4A, OGG, OPUS, FLAC, WAV, AAC وغيرها.\n"
-        f"حد تيليجرام: استقبال حتى {config.max_download_mb} ميجا وإرسال حتى {config.max_upload_mb} ميجا.\n\n"
+        f"حد تيليجرام: استقبال حتى {config.max_download_mb} ميجا وإرسال حتى {config.max_upload_mb} ميجا "
+        f"(الغلاف لحد {MAX_COVER_BYTES // (1024 * 1024)} ميجا).\n\n"
         "اكتب /help للمساعدة."
     )
 
@@ -448,6 +566,8 @@ def help_text(config: Config) -> str:
         "   • ✏️🎤 الاسم والفنان مع بعض\n"
         "   • 💿 تعديل الألبوم\n"
         "   • 🖼 تغيير الغلاف / 🗑 حذف الغلاف\n"
+        "   • 📌 حالة البوت – يقولك بتعدّل أنهي ملف والبوت مستني منك إيه\n"
+        "   • ✅ تم تعديل هذا الملف – ينهي الملف الحالي ويخلّي البوت جاهز لملف جديد\n"
         "4. اكتب القيمة الجديدة (أو ابعت صورة الغلاف) وهتستلم نسخة MP3 معدّلة.\n\n"
         "<b>أوامر مفيدة:</b>\n"
         "/start – البداية وإظهار الأزرار\n"
@@ -459,7 +579,11 @@ def help_text(config: Config) -> str:
         "• تقدر تبعت الملف ومعاه كابشن بالشكل: <code>الاسم | الفنان</code> وهيتعدّل فوراً.\n"
         "• زر «🔁 تعديل آخر ملف» بيخليك تعدّل نفس الملف من غير ما تبعته تاني.\n"
         "• الملفات المؤقتة بتتحذف تلقائياً بعد فترة قصيرة.\n\n"
-        f"<b>حدود تيليجرام:</b> استقبال حتى {config.max_download_mb} ميجا وإرسال حتى {config.max_upload_mb} ميجا."
+        f"<b>حدود تيليجرام:</b> استقبال حتى {config.max_download_mb} ميجا وإرسال حتى {config.max_upload_mb} ميجا "
+        f"(والغلاف لحد {MAX_COVER_BYTES // (1024 * 1024)} ميجا).\n\n"
+        "صنع بواسطة <b>مصطفى ياسر</b> — "
+        "<a href=\"https://t.me/mostafaYasserDev\">قناتي على تيليجرام</a> • "
+        "<a href=\"https://t.me/almoaledrashdan_bot?start=feedback\">الدعم والاقتراحات</a>"
     )
 
 
@@ -586,6 +710,23 @@ class BotHandlers:
     def _key(chat_id: int, user_id: int) -> tuple[int, int]:
         return (chat_id, user_id)
 
+    async def guard(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """لو OWNER_ID متظبط، البوت يرفض أي مستخدم تاني."""
+        if not self.config.owner_ids:
+            return
+        user = update.effective_user
+        if user is not None and user.id in self.config.owner_ids:
+            return
+        if update.callback_query is not None:
+            with contextlib.suppress(TelegramError):
+                await update.callback_query.answer(
+                    "🔒 البوت ده خاص بصاحبه فقط.", show_alert=True
+                )
+        elif update.effective_message is not None:
+            with contextlib.suppress(TelegramError):
+                await update.effective_message.reply_text("🔒 البوت ده خاص بصاحبه فقط.")
+        raise ApplicationHandlerStop
+
     # ---- الأوامر ----
 
     async def start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -641,21 +782,23 @@ class BotHandlers:
 
         media = extract_media(message)
         if media is None:
-            await message.reply_text(UNSUPPORTED_TEXT)
+            await message.reply_text(UNSUPPORTED_TEXT, reply_markup=main_keyboard())
             return
 
         key = self._key(message.chat_id, message.from_user.id)
-        # أي ملف جديد يلغي انتظار النص لملف قديم.
-        self.service.states.pop(key, None)
 
         max_bytes = self.config.max_download_mb * 1024 * 1024
         if media.file_size is not None and media.file_size > max_bytes:
             await message.reply_text(
                 f"⚠️ الملف حجمه {format_size(media.file_size)}، والحد الأقصى للاستقبال "
                 f"{self.config.max_download_mb} ميجا.\n"
-                "ممكن تضغط الملف أو تقصّه وتبعته تاني."
+                "ممكن تضغط الملف أو تقصّه وتبعته تاني؛ الملف الحالي زي ما هو مش هيتغير.",
+                reply_markup=main_keyboard(),
             )
             return
+
+        # أي ملف جديد يلغي انتظار النص لملف قديم.
+        self.service.states.pop(key, None)
 
         status = await message.reply_text("⏳ جاري استلام الملف وفحصه...")
 
@@ -680,16 +823,25 @@ class BotHandlers:
                 logger.info("get_file failed: %s", exc)
                 if "too big" in str(exc).lower():
                     text = (
-                        "⚠️ الملف أكبر من الحد المسموح لتيليجرام (20 ميجا للبوتات). "
+                        "⚠️ الملف أكبر من الحد المسموح لتيليجرام "
+                        f"(الحد الحالي للاستقبال {self.config.max_download_mb} ميجا). "
                         "ممكن تضغط الملف أو تقصّه وتبعته تاني."
                     )
                 else:
                     text = "⚠️ مش قادر أستلم الملف من تيليجرام. ابعت الملف تاني."
                 await safe_edit_message(status, text)
+                await message.reply_text(
+                    "📌 لسه مفيش ملف اتغير. ابعت ملف تاني وقت ما تحب.",
+                    reply_markup=main_keyboard(),
+                )
                 return
             except TelegramError as exc:
                 logger.warning("فشل تنزيل الملف: %s", exc)
                 await safe_edit_message(status, "⚠️ فشل تنزيل الملف. ابعت الملف تاني.")
+                await message.reply_text(
+                    "📌 لسه مفيش ملف اتغير. ابعت ملف تاني وقت ما تحب.",
+                    reply_markup=main_keyboard(),
+                )
                 return
 
             if not input_path.is_file() or input_path.stat().st_size == 0:
@@ -806,7 +958,8 @@ class BotHandlers:
                 ".png",
             ):
                 await message.reply_text(
-                    "⚠️ الغلاف لازم يكون صورة JPG أو PNG.",
+                    "⚠️ الغلاف لازم يكون صورة JPG أو PNG." + current_file_note(job),
+                    parse_mode=ParseMode.HTML,
                     reply_markup=main_keyboard(),
                 )
                 return
@@ -815,7 +968,8 @@ class BotHandlers:
 
         if file_id is None:
             await message.reply_text(
-                "⚠️ ابعت صورة الغلاف كصورة عادية أو ملف JPG/PNG.",
+                "⚠️ ابعت صورة الغلاف كصورة عادية أو ملف JPG/PNG." + current_file_note(job),
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return
@@ -823,7 +977,9 @@ class BotHandlers:
         if file_size is not None and file_size > MAX_COVER_BYTES:
             await message.reply_text(
                 f"⚠️ حجم صورة الغلاف {format_size(file_size)}، والحد الأقصى "
-                f"{MAX_COVER_BYTES // (1024 * 1024)} ميجا. ابعت صورة أصغر.",
+                f"{MAX_COVER_BYTES // (1024 * 1024)} ميجا. ابعت صورة أصغر."
+                + current_file_note(job),
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return
@@ -859,7 +1015,7 @@ class BotHandlers:
                 await safe_edit_message(
                     status,
                     f"⚠️ حجم الصورة أكبر من {MAX_COVER_BYTES // (1024 * 1024)} ميجا. "
-                    "ابعت صورة أصغر.",
+                    f"ابعت صورة أصغر.\n\n📌 الملف الحالي: {file_display_name(job)}",
                 )
                 return
 
@@ -933,9 +1089,13 @@ class BotHandlers:
 
         self.service.states[key] = EditState(job.id, action)
         self.service.remember_job(job)
+        footer = (
+            f"{PROMPTS[action]}\n\n"
+            f"📝 <b>الحالة:</b> {MODE_WAITING.get(action, 'مستني منك القيمة الجديدة ✍️')}"
+        )
         await safe_edit_message(
             query.message,
-            preview_text(job, footer=PROMPTS[action]),
+            preview_text(job, footer=footer),
             parse_mode=ParseMode.HTML,
             reply_markup=None,
         )
@@ -1013,17 +1173,44 @@ class BotHandlers:
                 )
             return
 
+        key = self._key(message.chat_id, user_id)
         job = self._job_for_menu(message.chat_id, user_id)
+
+        if action == "status":
+            state = self.service.states.get(key)
+            await message.reply_text(
+                status_text(job, state),
+                parse_mode=ParseMode.HTML,
+                reply_markup=main_keyboard(),
+            )
+            return
+
+        if action == "done":
+            target_id = job.id if job is not None else self.service.last_jobs.get(user_id)
+            if target_id:
+                await self.service.forget_job(user_id, target_id)
+            else:
+                self.service.states.pop(key, None)
+            await message.reply_text(
+                "✅ <b>تمام، خلصنا الملف ده.</b>\n\n"
+                "📝 <b>الحالة:</b> جاهز لاستقبال ملف جديد.\n"
+                "ابعت ملف صوتي أو رسالة صوتية وقت ما تحب.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=main_keyboard(),
+            )
+            return
+
         if job is None:
             await message.reply_text(
+                "✅ <b>الحالة:</b> جاهز لاستقبال ملف جديد.\n"
                 "🎵 ابعتلي ملف صوتي أو رسالة صوتية الأول، وبعدها هتقدر تعدّل "
                 "الاسم والفنان والألبوم والغلاف بسهولة من الأزرار اللي تحت.",
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return
 
         self.service.remember_job(job)
-        key = self._key(message.chat_id, user_id)
 
         if action == "again":
             self.service.states[key] = EditState(job.id, "title")
@@ -1037,7 +1224,9 @@ class BotHandlers:
         if action == "removecover":
             if job.info.cover is None:
                 await message.reply_text(
-                    "🗑 الملف ده مفيهوش غلاف أصلاً. لو عايز تضيف غلاف اضغط «🖼 تغيير الغلاف».",
+                    "🗑 الملف ده مفيهوش غلاف أصلاً. لو عايز تضيف غلاف اضغط «🖼 تغيير الغلاف»."
+                    + current_file_note(job),
+                    parse_mode=ParseMode.HTML,
                     reply_markup=main_keyboard(),
                 )
                 return
@@ -1049,8 +1238,12 @@ class BotHandlers:
             return
 
         self.service.states[key] = EditState(job.id, action)
+        footer = (
+            f"{PROMPTS[action]}\n\n"
+            f"📝 <b>الحالة:</b> {MODE_WAITING.get(action, 'مستني منك القيمة الجديدة ✍️')}"
+        )
         await message.reply_text(
-            preview_text(job, footer=PROMPTS[action]),
+            preview_text(job, footer=footer),
             parse_mode=ParseMode.HTML,
             reply_markup=main_keyboard(),
         )
@@ -1084,7 +1277,9 @@ class BotHandlers:
 
         if state.mode == "cover":
             await message.reply_text(
-                "🖼 ابعت صورة الغلاف الجديدة كصورة عادية أو ملف JPG/PNG، أو اضغط ❌ إلغاء.",
+                "🖼 ابعت صورة الغلاف الجديدة كصورة عادية أو ملف JPG/PNG، أو اضغط ❌ إلغاء."
+                + current_file_note(job),
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return
@@ -1116,7 +1311,9 @@ class BotHandlers:
                 new_title = title
         except AudioEditError as exc:
             await message.reply_text(
-                f"⚠️ {esc(str(exc))}", parse_mode=ParseMode.HTML, reply_markup=main_keyboard()
+                f"⚠️ {esc(str(exc))}{current_file_note(job)}",
+                parse_mode=ParseMode.HTML,
+                reply_markup=main_keyboard(),
             )
             return
 
@@ -1150,11 +1347,15 @@ class BotHandlers:
             album = clean_tag_text(album, MAX_ALBUM_LEN, "اسم الألبوم", strict=True)
         except AudioEditError as exc:
             await message.reply_text(
-                f"⚠️ {esc(str(exc))}", parse_mode=ParseMode.HTML, reply_markup=main_keyboard()
+                f"⚠️ {esc(str(exc))}{current_file_note(job)}",
+                parse_mode=ParseMode.HTML,
+                reply_markup=main_keyboard(),
             )
             return False
 
-        status = await message.reply_text("⏳ جاري تعديل البيانات وتحويل الملف...")
+        status = await message.reply_text(
+            f"⏳ جاري تعديل الملف: {file_display_name(job)}..."
+        )
         with contextlib.suppress(TelegramError):
             await context.bot.send_chat_action(
                 chat_id=message.chat_id,
@@ -1217,13 +1418,16 @@ class BotHandlers:
         except AudioEditError as exc:
             await safe_delete_message(status)
             await message.reply_text(
-                f"⚠️ {esc(str(exc))}", parse_mode=ParseMode.HTML, reply_markup=main_keyboard()
+                f"⚠️ {esc(str(exc))}{current_file_note(job)}",
+                parse_mode=ParseMode.HTML,
+                reply_markup=main_keyboard(),
             )
             return False
         except RetryAfter:
             await safe_delete_message(status)
             await message.reply_text(
-                "⏳ تيليجرام مشغول شوية. استنى ثواني وجرّب تاني.",
+                "⏳ تيليجرام مشغول شوية. استنى ثواني وجرّب تاني." + current_file_note(job),
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return False
@@ -1232,7 +1436,8 @@ class BotHandlers:
             await safe_delete_message(status)
             await message.reply_text(
                 "⚠️ تيليجرام رفض إرسال الملف بعد التعديل. اتأكد إن حجمه أقل من "
-                f"{self.config.max_upload_mb} ميجا وجرّب تاني.",
+                f"{self.config.max_upload_mb} ميجا وجرّب تاني." + current_file_note(job),
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return False
@@ -1240,7 +1445,9 @@ class BotHandlers:
             logger.warning("Telegram error while sending result: %s", exc)
             await safe_delete_message(status)
             await message.reply_text(
-                "⚠️ حصلت مشكلة في الاتصال بتيليجرام أثناء الإرسال. جرّب تاني.",
+                "⚠️ حصلت مشكلة في الاتصال بتيليجرام أثناء الإرسال. جرّب تاني."
+                + current_file_note(job),
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return False
@@ -1248,7 +1455,9 @@ class BotHandlers:
             logger.exception("خطأ غير متوقع أثناء تعديل الملف")
             await safe_delete_message(status)
             await message.reply_text(
-                "⚠️ حصل خطأ غير متوقع أثناء تعديل الملف. جرّب تاني.",
+                "⚠️ حصل خطأ غير متوقع أثناء تعديل الملف. جرّب تاني."
+                + current_file_note(job),
+                parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard(),
             )
             return False
@@ -1313,6 +1522,9 @@ def build_application(config: Config) -> Application:
 
     application = builder.build()
     application.bot_data["service"] = service
+
+    # حارس خاصية "المالك فقط": بيتنفذ قبل أي معالج تاني لو OWNER_ID متظبط.
+    application.add_handler(TypeHandler(Update, handlers.guard), group=-1)
 
     application.add_handler(CommandHandler(["start"], handlers.start))
     application.add_handler(CommandHandler(["help"], handlers.help))

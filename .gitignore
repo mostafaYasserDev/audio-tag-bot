@@ -5,3 +5,8 @@ __pycache__/
 *.pyo
 .pytest_cache/
 tests/.tmp/
+.setup-state.json
+.bot.pid
+bot.log
+tools/
+web/__pycache__/

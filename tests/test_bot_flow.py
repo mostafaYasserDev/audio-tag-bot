@@ -26,11 +26,15 @@ from bot import (
     BTN_BOTH,
     BTN_CANCEL,
     BTN_COVER,
+    BTN_DONE,
     BTN_HELP,
     BTN_REMOVE_COVER,
+    BTN_STATUS,
     BTN_TITLE,
     Config,
+    ConfigError,
     build_application,
+    parse_owner_ids,
 )
 
 TOKEN = "123456789:AAFakeTokenForLocalTests_abcdefghijklmnop"
@@ -868,6 +872,8 @@ class BotFlowTests(unittest.IsolatedAsyncioTestCase):
                 BTN_COVER,
                 BTN_REMOVE_COVER,
                 BTN_AGAIN,
+                BTN_STATUS,
+                BTN_DONE,
                 BTN_HELP,
                 BTN_CANCEL,
             ],
@@ -979,6 +985,104 @@ class BotFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.send_photo("cover_new")
         self.assertIn("عشان تغيّر الغلاف", self.api.sent_messages[-1]["text"])
         self.assertEqual(len(self.api.audio_messages), 0)
+
+    async def test_status_and_done_buttons_show_current_file_and_ready_state(self) -> None:
+        await self.send_text(BTN_STATUS)
+        self.assertIn("جاهز لاستقبال ملف جديد", self.api.sent_messages[-1]["text"])
+        self.assertNotIn("الملف الحالي", self.api.sent_messages[-1]["text"])
+
+        await self.send_audio("audio_mp3")
+        preview = self._latest_preview()
+        self.assertIn("الملف الحالي", preview["text"])
+        self.assertIn("tagged.mp3", preview["text"])
+
+        await self.send_text(BTN_STATUS)
+        status_now = self.api.sent_messages[-1]["text"]
+        self.assertIn("الملف الحالي", status_now)
+        self.assertIn("tagged.mp3", status_now)
+        self.assertIn("مستني منك اسم المقطع الجديد", status_now)
+
+        await self.send_text("اسم بعد الحالة")
+        result_caption = self.api.audio_messages[-1]["fields"]["caption"]
+        self.assertIn("tagged.mp3", result_caption)
+        self.assertIn("جاهز", result_caption)
+
+        await self.send_text(BTN_STATUS)
+        last_status = self.api.sent_messages[-1]["text"]
+        self.assertIn("آخر ملف", last_status)
+        self.assertIn("جاهز لاستقبال ملف جديد", last_status)
+        self.assertIn("اسم بعد الحالة", last_status)
+
+        job_id = self._job_id_from_preview(preview)
+        work_dir = self.service.jobs[job_id].work_dir
+        await self.send_text(BTN_DONE)
+        done_reply = self.api.sent_messages[-1]["text"]
+        self.assertIn("خلصنا الملف ده", done_reply)
+        self.assertIn("جاهز لاستقبال ملف جديد", done_reply)
+        self.assertNotIn(job_id, self.service.jobs)
+        self.assertNotIn(USER_ID, self.service.last_jobs)
+        self.assertFalse(work_dir.exists())
+
+        # بعد الإنهاء، زر تعديل آخر ملف يقولك إن البوت جاهز لملف جديد.
+        await self.send_text(BTN_AGAIN)
+        self.assertIn("جاهز لاستقبال ملف جديد", self.api.sent_messages[-1]["text"])
+        self.assertIn("ابعتلي ملف صوتي", self.api.sent_messages[-1]["text"])
+
+        # استقبال ملف جديد بعد الإنهاء شغال عادي.
+        await self.send_audio("audio_mp3")
+        self.assertIn("tagged.mp3", self._latest_preview()["text"])
+
+    async def test_owner_only_restriction(self) -> None:
+        self.assertEqual(parse_owner_ids("123456789, 987654321"), (123456789, 987654321))
+        self.assertEqual(parse_owner_ids(""), ())
+        with self.assertRaises(ConfigError):
+            parse_owner_ids("not-a-number")
+
+        owned_app = build_application(
+            Config(
+                token=TOKEN,
+                job_ttl_minutes=5,
+                api_base=self.server.root_url,
+                api_file_base=self.server.root_url,
+                owner_ids=(USER_ID,),
+            )
+        )
+        await owned_app.initialize()
+        await owned_app.post_init(owned_app)
+        try:
+            other_user = self._user()
+            other_user["id"] = 999888777
+            denied_update = {
+                "update_id": self._next_update_id(),
+                "message": {
+                    "message_id": self._next_incoming_message_id(),
+                    "date": int(time.time()),
+                    "chat": {"id": 999888777, "type": "private"},
+                    "from": other_user,
+                    "text": "/start",
+                },
+            }
+            await owned_app.process_update(Update.de_json(denied_update, owned_app.bot))
+            self.assertIn("خاص بصاحبه فقط", self.api.sent_messages[-1]["text"])
+
+            sent_before = len(self.api.sent_messages)
+            allowed_update = {
+                "update_id": self._next_update_id(),
+                "message": {
+                    "message_id": self._next_incoming_message_id(),
+                    "date": int(time.time()),
+                    "chat": self._chat(),
+                    "from": self._user(),
+                    "text": "/start",
+                    "entities": [{"type": "bot_command", "offset": 0, "length": 6}],
+                },
+            }
+            await owned_app.process_update(Update.de_json(allowed_update, owned_app.bot))
+            self.assertEqual(len(self.api.sent_messages), sent_before + 1)
+            self.assertIn("أهلاً بيك", self.api.sent_messages[-1]["text"])
+        finally:
+            await owned_app.shutdown()
+            await owned_app.post_shutdown(owned_app)
 
     async def test_unknown_callback_and_stale_again_button(self) -> None:
         await self.send_audio("audio_mp3")

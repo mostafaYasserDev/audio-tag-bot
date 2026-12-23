@@ -65,9 +65,17 @@ class AudioInfo:
 
 def find_ffmpeg() -> str:
     """يلاقي ffmpeg من متغير البيئة أو PATH أو الأماكن الشائعة."""
+    base_dir = Path(__file__).resolve().parent
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    local_candidates = [
+        base_dir / "tools" / "ffmpeg" / "bin" / exe,
+        base_dir / "tools" / "ffmpeg" / exe,
+        base_dir / exe,
+    ]
     candidates = [
         os.getenv("FFMPEG_BIN"),
         shutil.which("ffmpeg"),
+        *(str(path) for path in local_candidates),
         str(Path.home() / ".local" / "bin" / "ffmpeg"),
         "/usr/local/bin/ffmpeg",
         "/usr/bin/ffmpeg",
