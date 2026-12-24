@@ -19,6 +19,7 @@ from audio_editor import (
     find_ffmpeg,
     format_duration,
     format_size,
+    guess_title_artist_from_filename,
     humanize_filename,
     normalize_album_value,
     normalize_artist_value,
@@ -278,7 +279,13 @@ class AudioEditorTests(unittest.TestCase):
         self.assertEqual(format_duration(65), "1:05")
         self.assertEqual(format_duration(3661), "1:01:01")
         self.assertEqual(format_size(1024 * 1024), "1.0 ميجابايت")
+        self.assertEqual(format_size(2 * 1024 * 1024 * 1024), "2.0 جيجابايت")
         self.assertEqual(format_size(512), "512 بايت")
+        self.assertEqual(
+            guess_title_artist_from_filename("Song Name - Artist Name.mp3"),
+            ("Song Name", "Artist Name"),
+        )
+        self.assertIsNone(guess_title_artist_from_filename("single_name.mp3"))
 
     def test_choose_bitrate(self) -> None:
         from audio_editor import AudioInfo

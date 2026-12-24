@@ -160,10 +160,10 @@
                   <span class="copy-label">انسخ /start</span>
                 </button>
               </div>
-              <p class="hint">ابعت <code>/start</code> وهيرد عليك برقم الـ Id. انسخه وحطه هنا — كده البوت هيشتغل ليك أنت بس.</p>
+              <p class="hint">ابعت <code>/start</code> وهيرد عليك برقم الـ Id. انسخه وحطه هنا — كده البوت هيشتغل ليك أنت بس. (تقدر تحط أكتر من ID مفصولين بفاصلة)</p>
               <div class="field">
                 <label class="label" for="ownerId">رقم الـ ID</label>
-                <input id="ownerId" name="ownerId" class="input input-ltr liquid-input" type="text" dir="ltr" inputmode="numeric"
+                <input id="ownerId" name="ownerId" class="input input-ltr liquid-input" type="text" dir="ltr" inputmode="text"
                   placeholder="مثال: 1331044953" autocomplete="off" spellcheck="false">
               </div>
               <div class="step-actions">
@@ -228,8 +228,14 @@
                   <span class="btn-label">احفظ المفاتيح وكمل</span>
                   <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
+                <button type="button" class="btn btn-ghost liquid-ghost" id="skipApiBtn">
+                  <span class="btn-label">تخطي مؤقتاً (حد 20/50 ميجا)</span>
+                </button>
                 <span class="input-state" id="apiInputState"></span>
               </div>
+              <p class="tiny-note" id="cloudSkipWarning">
+                ⚠️ عند التخطي يعمل البوت على سيرفر تيليجرام السحابي المجاني (حد أقصى <strong>20 ميجا</strong> للاستقبال و<strong>50 ميجا</strong> للإرسال بسبب حدود تيليجرام نفسها). تقدر ترجع في أي وقت هنا أو تبعت <code>/largefiles</code> للبوت لتفعيل الملفات الكبيرة (~2 جيجا).
+              </p>
             </div>
           </div>
         </article>
@@ -300,7 +306,7 @@
           </button>
         </div>
         <div class="success-badges">
-          <span class="success-badge"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> ملفات كبيرة مفعّلة</span>
+          <span class="success-badge" id="successLargeBadge"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> <span id="successLargeBadgeText">ملفات كبيرة مفعّلة</span></span>
           <span class="success-badge"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> خاص بيك وحدك</span>
         </div>
         <button type="button" class="link-btn" id="editConfigBtn">تعديل الإعدادات</button>

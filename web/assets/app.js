@@ -7,6 +7,7 @@
 
   const TOKEN_RE = /^\d+:[A-Za-z0-9_-]{20,}$/;
   const ID_RE = /^\d{4,20}$/;
+  const MULTI_ID_RE = /^\d{4,20}(?:[\s,;]+\d{4,20})*$/;
   const API_ID_RE = /^\d{4,12}$/;
   const API_HASH_RE = /^[0-9a-fA-F]{32}$/;
 
@@ -30,6 +31,7 @@
     verifyBtn: $('verifyBtn'),
     ownerNextBtn: $('ownerNextBtn'),
     apiNextBtn: $('apiNextBtn'),
+    skipApiBtn: $('skipApiBtn'),
     tokenState: $('tokenState'),
     ownerState: $('ownerState'),
     apiInputState: $('apiInputState'),
@@ -49,6 +51,7 @@
     launchNote: $('launchNote'),
 
     successBot: $('successBot'),
+    successLargeBadgeText: $('successLargeBadgeText'),
     botOpenLink: $('botOpenLink'),
     editConfigBtn: $('editConfigBtn'),
 
@@ -69,6 +72,8 @@
     savedToken: false,
     savedOwner: false,
     savedApi: false,
+    skipLocalApi: false,
+    cloudMode: false,
     tokenMasked: '',
     apiHashMasked: '',
     verifiedToken: '',
@@ -193,10 +198,11 @@
   }
 
   function ownerDone() {
-    return ID_RE.test(els.ownerId.value.trim());
+    return MULTI_ID_RE.test(els.ownerId.value.trim());
   }
 
   function apiDone() {
+    if (st.skipLocalApi) return true;
     const id = els.apiId.value.trim();
     const hash = els.apiHash.value.trim();
     if (!API_ID_RE.test(id)) return false;
@@ -333,9 +339,11 @@
     els.step2Summary.textContent = done2
       ? 'ID: ' + els.ownerId.value.trim()
       : 'عن طريق @userinfobot';
-    els.step3Summary.textContent = done3
-      ? 'api_id: ' + els.apiId.value.trim()
-      : 'مفاتيح مجانية من my.telegram.org';
+    els.step3Summary.textContent = st.skipLocalApi
+      ? 'الوضع السحابي (20/50 ميجا مؤقتاً)'
+      : (done3
+        ? 'api_id: ' + els.apiId.value.trim()
+        : 'مفاتيح مجانية من my.telegram.org');
     els.step4Summary.textContent = st.running
       ? 'البوت شغّال ✓'
       : (allDone() ? 'كل حاجة جاهزة — ضغطة واحدة' : 'كمّل الخطوات الأولى');
@@ -368,17 +376,20 @@
     if (!ownerValue) {
       els.ownerState.textContent = '';
       els.ownerState.className = 'input-state';
-    } else if (ID_RE.test(ownerValue)) {
+    } else if (ownerDone()) {
       els.ownerState.textContent = '✓ جاهز';
       els.ownerState.className = 'input-state ok';
     } else {
-      els.ownerState.textContent = 'أرقام فقط (٤ أرقام على الأقل)';
+      els.ownerState.textContent = 'أرقام فقط (يمكن فصل عدة أرقام بفاصلة)';
       els.ownerState.className = 'input-state bad';
     }
 
     const idValue = els.apiId.value.trim();
     const hashValue = els.apiHash.value.trim();
-    if (done3) {
+    if (st.skipLocalApi) {
+      els.apiInputState.textContent = '⚠️ الوضع السحابي المؤقت (20/50 ميجا)';
+      els.apiInputState.className = 'input-state';
+    } else if (done3) {
       els.apiInputState.textContent = '✓ المفاتيح جاهزة';
       els.apiInputState.className = 'input-state ok';
     } else if (idValue || hashValue) {
@@ -392,7 +403,8 @@
     // buttons
     els.verifyBtn.disabled = st.busy;
     els.ownerNextBtn.disabled = st.busy || !done2;
-    els.apiNextBtn.disabled = st.busy || !done3;
+    els.apiNextBtn.disabled = st.busy || (st.skipLocalApi ? false : !done3);
+    if (els.skipApiBtn) els.skipApiBtn.disabled = st.busy;
     els.saveAndStartBtn.disabled = st.busy || st.launching || !allDone();
     els.saveAndStartBtn.classList.toggle('loading', st.launching);
   }
@@ -410,7 +422,7 @@
 
   function hydrateInputs(data) {
     if (!els.ownerId.value && data.owner_ids && data.owner_ids.length) {
-      els.ownerId.value = String(data.owner_ids[0]);
+      els.ownerId.value = data.owner_ids.map(String).join(', ');
     }
     if (!els.apiId.value && data.api_id) {
       els.apiId.value = String(data.api_id);
@@ -433,6 +445,8 @@
     st.savedToken = !!data.token_valid;
     st.savedOwner = !!(data.owner_ids && data.owner_ids.length);
     st.savedApi = !!data.local_api_configured;
+    st.cloudMode = !!data.cloud_mode;
+    if (st.cloudMode && !st.editing) st.skipLocalApi = true;
     st.tokenMasked = data.token_masked || '';
     st.apiHashMasked = data.api_hash_masked || '';
     if (data.bot_username) {
@@ -479,6 +493,10 @@
       els.apiState.textContent = 'شغّال ✓';
       els.apiState.className = 'stat-value ok';
       els.apiHint.textContent = 'الملفات الكبيرة مفعّلة';
+    } else if (st.cloudMode || (st.skipLocalApi && !st.savedApi)) {
+      els.apiState.textContent = 'وضع سحابي مؤقت';
+      els.apiState.className = 'stat-value warn';
+      els.apiHint.textContent = 'حد 20/50 ميجا — اضغط تعديل الإعدادات للتفعيل';
     } else if (st.savedApi) {
       els.apiState.textContent = 'جاهز';
       els.apiState.className = 'stat-value ok';
@@ -488,7 +506,13 @@
     } else {
       els.apiState.textContent = 'مش متظبط';
       els.apiState.className = 'stat-value muted';
-      els.apiHint.textContent = 'كمّل خطوة الملفات الكبيرة';
+      els.apiHint.textContent = 'كمّل خطوة الملفات الكبيرة أو تخطَّ مؤقتاً';
+    }
+
+    if (els.successLargeBadgeText) {
+      els.successLargeBadgeText.textContent = (st.savedApi || st.apiRunning)
+        ? 'ملفات كبيرة مفعّلة (~2 جيجا)'
+        : 'وضع سحابي مؤقت (20/50 ميجا)';
     }
 
     if (st.savedToken) {
@@ -593,6 +617,7 @@
   }
 
   function onApiNext() {
+    st.skipLocalApi = false;
     const id = els.apiId.value.trim();
     const hash = els.apiHash.value.trim();
     if (!API_ID_RE.test(id)) {
@@ -606,6 +631,15 @@
       return;
     }
     showAlert('', '');
+    advanceAfter(3);
+  }
+
+  function onSkipApi() {
+    st.skipLocalApi = true;
+    showAlert(
+      'تم تخطي السيرفر المحلي مؤقتاً: البوت سيعمل بحدود تيليجرام السحابية (20 ميجا استقبال / 50 ميجا إرسال). يمكنك العودة وتفعيله في أي وقت.',
+      'info'
+    );
     advanceAfter(3);
   }
 
@@ -670,8 +704,9 @@
     const body = {
       token: els.token.value.trim(),
       owner_id: els.ownerId.value.trim(),
-      api_id: els.apiId.value.trim(),
-      api_hash: els.apiHash.value.trim(),
+      api_id: st.skipLocalApi ? '' : els.apiId.value.trim(),
+      api_hash: st.skipLocalApi ? '' : els.apiHash.value.trim(),
+      skip_local_api: !!st.skipLocalApi,
       job_ttl_minutes: 60,
     };
 
@@ -683,15 +718,16 @@
       setLaunchPhase(3);
       st.savedToken = true;
       st.savedOwner = true;
-      st.savedApi = true;
+      st.savedApi = !res.cloud_mode;
+      st.cloudMode = !!res.cloud_mode;
       if (res.bot) {
         st.botUsername = res.bot.username;
         st.botName = res.bot.first_name || '';
       }
       els.token.value = '';
       els.apiHash.value = '';
-      els.token.placeholder = st.tokenMasked || 'التوكن محفوظ';
       if (res.status) applyStatus(res.status, { fromSave: true });
+      els.token.placeholder = st.tokenMasked || 'التوكن محفوظ';
       await refreshStatus(true);
       st.launching = false;
       st.busy = false;
@@ -804,6 +840,7 @@
     els.verifyBtn.addEventListener('click', onVerify);
     els.ownerNextBtn.addEventListener('click', onOwnerNext);
     els.apiNextBtn.addEventListener('click', onApiNext);
+    if (els.skipApiBtn) els.skipApiBtn.addEventListener('click', onSkipApi);
     els.saveAndStartBtn.addEventListener('click', onSaveAndStart);
 
     els.token.addEventListener('input', updateUI);
@@ -852,6 +889,9 @@
   updateUI();
   refreshStatus(true, true);
   setInterval(() => {
-    if (!st.busy && !st.launching) refreshStatus(true, false);
+    if (!document.hidden && !st.busy && !st.launching) refreshStatus(true, false);
   }, 8000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !st.busy && !st.launching) refreshStatus(true, false);
+  });
 })();

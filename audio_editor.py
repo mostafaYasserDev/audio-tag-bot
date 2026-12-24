@@ -64,7 +64,7 @@ class AudioInfo:
 
 
 def find_ffmpeg() -> str:
-    """يلاقي ffmpeg من متغير البيئة أو PATH أو الأماكن الشائعة."""
+    """يلاقي ffmpeg من متغير البيئة أو PATH أو الأماكن الشائعة على كل الأنظمة."""
     base_dir = Path(__file__).resolve().parent
     exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
     local_candidates = [
@@ -72,13 +72,34 @@ def find_ffmpeg() -> str:
         base_dir / "tools" / "ffmpeg" / exe,
         base_dir / exe,
     ]
+    os_candidates: list[str] = []
+    if os.name == "nt":
+        local_app_data = os.getenv("LOCALAPPDATA") or ""
+        if local_app_data:
+            os_candidates.append(str(Path(local_app_data) / "Microsoft" / "WinGet" / "Links" / exe))
+        os_candidates.extend(
+            [
+                str(Path.home() / "scoop" / "shims" / exe),
+                r"C:\ffmpeg\bin\ffmpeg.exe",
+                r"C:\ProgramData\chocolatey\bin\ffmpeg.exe",
+            ]
+        )
+    else:
+        os_candidates.extend(
+            [
+                str(Path.home() / ".local" / "bin" / "ffmpeg"),
+                "/opt/homebrew/bin/ffmpeg",
+                "/opt/homebrew/opt/ffmpeg/bin/ffmpeg",
+                "/usr/local/bin/ffmpeg",
+                "/usr/bin/ffmpeg",
+            ]
+        )
+
     candidates = [
         os.getenv("FFMPEG_BIN"),
         shutil.which("ffmpeg"),
         *(str(path) for path in local_candidates),
-        str(Path.home() / ".local" / "bin" / "ffmpeg"),
-        "/usr/local/bin/ffmpeg",
-        "/usr/bin/ffmpeg",
+        *os_candidates,
     ]
     for candidate in candidates:
         if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
@@ -94,6 +115,8 @@ def check_ffmpeg() -> str:
             [ffmpeg, "-hide_banner", "-version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=20,
             check=False,
         )
@@ -109,6 +132,8 @@ def check_ffmpeg() -> str:
         [ffmpeg, "-hide_banner", "-encoders"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=20,
         check=False,
     )
@@ -362,13 +387,28 @@ def probe_audio(path: str | Path, cover_dir: str | Path | None = None) -> AudioI
     )
 
 
-def _run_ffmpeg(cmd: list[str]) -> None:
+def _ffmpeg_timeout_seconds(input_path: Path | None) -> int:
+    """يحسب مهلة ديناميكية مناسبة لحجم الملف (300 ثانية إلى 1800 ثانية)."""
+    if input_path is None:
+        return 300
+    try:
+        size_mb = input_path.stat().st_size / (1024 * 1024)
+    except OSError:
+        return 300
+    # نضيف ثانيتين لكل ميجا فوق الـ 50 ميجا لتغطية التحويل على الأجهزة البطيئة.
+    extra = max(0, int((size_mb - 50) * 2))
+    return max(300, min(1800, 300 + extra))
+
+
+def _run_ffmpeg(cmd: list[str], *, timeout: int = 300) -> None:
     try:
         result = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
-            timeout=300,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -454,15 +494,16 @@ def render_mp3(
         ]
         return cmd
 
+    timeout = _ffmpeg_timeout_seconds(input_path)
     try:
-        _run_ffmpeg(build_cmd(cover))
+        _run_ffmpeg(build_cmd(cover), timeout=timeout)
     except AudioEditError:
         if cover is None:
             raise
         logger.warning("فشل التعديل مع الغلاف، هيتم إعادة المحاولة من غير الغلاف.")
         if output_path.exists():
             output_path.unlink(missing_ok=True)
-        _run_ffmpeg(build_cmd(None))
+        _run_ffmpeg(build_cmd(None), timeout=timeout)
 
     if not output_path.is_file() or output_path.stat().st_size == 0:
         raise AudioEditError("مش قادر أطلّع الملف المعدّل. جرّب تاني.")
@@ -490,10 +531,26 @@ def format_duration(seconds: float) -> str:
 
 def format_size(size_bytes: int) -> str:
     size = float(size_bytes)
-    for unit in ("بايت", "كيلوبايت", "ميجابايت"):
-        if size < 1024 or unit == "ميجابايت":
+    for unit in ("بايت", "كيلوبايت", "ميجابايت", "جيجابايت"):
+        if size < 1024 or unit == "جيجابايت":
             if unit == "بايت":
                 return f"{int(size)} {unit}"
             return f"{size:.1f} {unit}"
         size /= 1024
-    return f"{size:.1f} ميجابايت"
+    return f"{size:.1f} جيجابايت"
+
+
+def guess_title_artist_from_filename(file_name: str | None) -> tuple[str, str] | None:
+    """يقترح (الاسم، الفنان) لو اسم الملف على شكل `جزء - جزء`."""
+    if not file_name:
+        return None
+    stem = Path(file_name).stem
+    stem = re.sub(r"[_\s]+", " ", stem).strip()
+    if " - " not in stem:
+        return None
+    left, right = stem.split(" - ", 1)
+    left_clean = clean_tag_text(left, MAX_TITLE_LEN, "اسم المقطع")
+    right_clean = normalize_artist_value(right, strict=False)
+    if not left_clean or not right_clean:
+        return None
+    return left_clean, right_clean

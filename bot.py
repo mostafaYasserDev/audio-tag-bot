@@ -29,7 +29,7 @@ import wave
 from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import urlparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from telegram import (
@@ -65,6 +65,7 @@ from audio_editor import (
     clean_tag_text,
     format_duration,
     format_size,
+    guess_title_artist_from_filename,
     humanize_filename,
     normalize_album_value,
     normalize_artist_value,
@@ -474,12 +475,23 @@ class Job:
     info: AudioInfo
     expires_at: float
     output_counter: int = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+@dataclass
+class UserPreset:
+    artist: str | None = None
+    album: str | None = None
+
+    @property
+    def active(self) -> bool:
+        return bool(self.artist or self.album)
 
 
 @dataclass
 class EditState:
     job_id: str
-    mode: str  # title | artist | both | album | cover
+    mode: str  # title | artist | both | album | cover | preset_artist | preset_album
 
 
 class BotService:
@@ -488,6 +500,8 @@ class BotService:
         self.jobs: dict[str, Job] = {}
         self.states: dict[tuple[int, int], EditState] = {}
         self.last_jobs: dict[int, str] = {}
+        self.presets: dict[int, UserPreset] = {}
+        self.queues: dict[int, list[str]] = {}
         self.temp_root: Path | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
 
@@ -541,9 +555,54 @@ class BotService:
             self.states.pop(key, None)
         if self.last_jobs.get(user_id) == job_id:
             self.last_jobs.pop(user_id, None)
+        queue = self.queues.get(user_id)
+        if queue:
+            self.queues[user_id] = [jid for jid in queue if jid != job_id]
+            if not self.queues[user_id]:
+                self.queues.pop(user_id, None)
         job = self.jobs.pop(job_id, None)
         if job is not None:
             await asyncio.to_thread(shutil.rmtree, job.work_dir, True)
+
+    def enqueue_job(self, user_id: int, job_id: str) -> int:
+        queue = self.queues.setdefault(user_id, [])
+        if job_id not in queue:
+            queue.append(job_id)
+        return len(queue)
+
+    def get_queued_jobs(self, user_id: int) -> list[Job]:
+        raw = self.queues.get(user_id) or []
+        valid_ids: list[str] = []
+        valid_jobs: list[Job] = []
+        for jid in raw:
+            job = self.get_job(jid, user_id)
+            if job is not None:
+                valid_ids.append(jid)
+                valid_jobs.append(job)
+        if valid_ids:
+            self.queues[user_id] = valid_ids
+        else:
+            self.queues.pop(user_id, None)
+        return valid_jobs
+
+    def pop_next_queued(self, user_id: int) -> Job | None:
+        jobs = self.get_queued_jobs(user_id)
+        if not jobs:
+            return None
+        next_job = jobs[0]
+        remaining = [j.id for j in jobs[1:]]
+        if remaining:
+            self.queues[user_id] = remaining
+        else:
+            self.queues.pop(user_id, None)
+        return next_job
+
+    def get_preset(self, user_id: int) -> UserPreset:
+        preset = self.presets.get(user_id)
+        if preset is None:
+            preset = UserPreset()
+            self.presets[user_id] = preset
+        return preset
 
     async def cleanup_expired(self, *, force: bool = False) -> None:
         now = time.time()
@@ -564,6 +623,12 @@ class BotService:
             self.states.pop(key, None)
         for user_id in [u for u, jid in self.last_jobs.items() if jid in expired_set]:
             self.last_jobs.pop(user_id, None)
+        for user_id in list(self.queues):
+            remaining = [jid for jid in self.queues[user_id] if jid not in expired_set]
+            if remaining:
+                self.queues[user_id] = remaining
+            else:
+                self.queues.pop(user_id, None)
 
         for work_dir in removed_dirs:
             with contextlib.suppress(OSError):
@@ -594,13 +659,64 @@ def limit_text(config: Config) -> str:
     note = (
         "أنت شغّال على Bot API محلي — تقدر تستقبل وتبعت ملفات لحد 2 جيجا للملف الواحد (حد تيليجرام نفسه)."
         if using_local
-        else "ملحوظة: Bot API السحابي بتاع تيليجرام نفسه بيفرض حدود تقريبية (20 ميجا استقبال / 50 ميجا إرسال). "
-             "شغّل الإعداد من صفحة الويب عشان نشغّل Bot API محلي تلقائياً ونفتح الملفات الكبيرة."
+        else "ملحوظة: أنت حالياً على <b>Bot API السحابي</b> بتاع تيليجرام (الحد المجاني: 20 ميجا استقبال / 50 ميجا إرسال). "
+             "تقدر ترقّي للملفات الكبيرة (~2 جيجا) في أي وقت — ابعت /largefiles للطريقة."
     )
     return (
         f"<b>الحدود:</b> استقبال {recv} — إرسال {send} "
         f"(الغلاف لحد {MAX_COVER_BYTES // (1024 * 1024)} ميجا).\n{note}"
     )
+
+
+def large_files_text(config: Config) -> str:
+    if config.using_local_api:
+        return (
+            "✅ <b>الملفات الكبيرة مفعّلة!</b>\n\n"
+            "البوت شغّال حالياً على سيرفر Telegram Bot API المحلي، "
+            "وتقدر تستقبل وتبعت ملفات صوتية لحد <b>~2 جيجا</b> للملف الواحد (حد تيليجرام نفسه)."
+        )
+    return (
+        "📦 <b>تفعيل الملفات الكبيرة (حتى ~2 جيجا)</b>\n\n"
+        "أنت حالياً شغّال على <b>Bot API السحابي المجاني</b> بتاع تيليجرام، "
+        "والسيرفر السحابي نفسه بيفرض حد أقصى:\n"
+        "• الاستقبال: حتى <b>20 ميجابايت</b>\n"
+        "• الإرسال: حتى <b>50 ميجابايت</b>\n\n"
+        "<b>إزاي تفتح الملفات الكبيرة في أي وقت؟</b>\n"
+        "1️⃣ افتح <a href=\"https://my.telegram.org\">my.telegram.org</a> → <code>API development tools</code> → اعمل تطبيق وخد <code>api_id</code> و<code>api_hash</code> (مجانيين).\n"
+        "2️⃣ شغّل صفحة الإعداد المحلية بالأمر:\n"
+        "<code>python setup_server.py</code> (أو نفس أمر التثبيت السريع).\n"
+        "3️⃣ اضغط «تعديل الإعدادات» → خطوة «فعّل الملفات الكبيرة» → الصق المفاتيح واحفظ وشغّل.\n\n"
+        "الباقي تلقائي بالكامل — البوت هينزّل ويشغّل السيرفر المحلي لوحده."
+    )
+
+
+def preset_text(preset: UserPreset) -> str:
+    artist = esc(preset.artist) if preset.artist else "غير محدد"
+    album = esc(preset.album) if preset.album else "غير محدد"
+    state_note = (
+        "مفعّل — هيُطبّق تلقائياً على أي ملف جديد تبعته لو ما كانش فيه القيمة دي."
+        if preset.active
+        else "غير مفعّل حالياً."
+    )
+    return (
+        "⚙️ <b>القيم الافتراضية المؤقتة (للتعديل السريع)</b>\n\n"
+        f"🎤 <b>الفنان الافتراضي:</b> {artist}\n"
+        f"💿 <b>الألبوم الافتراضي:</b> {album}\n\n"
+        f"📌 <b>الحالة:</b> {state_note}\n"
+        "مفيد جداً لو بتعدّل ألبوم كامل أو سلسلة حلقات بودكاست/دروس."
+    )
+
+
+def preset_keyboard(preset: UserPreset) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton("🎤 تعيين فنان افتراضي", callback_data="preset:artist"),
+            InlineKeyboardButton("💿 تعيين ألبوم افتراضي", callback_data="preset:album"),
+        ]
+    ]
+    if preset.active:
+        rows.append([InlineKeyboardButton("🗑 مسح القيم الافتراضية", callback_data="preset:clear")])
+    return InlineKeyboardMarkup(rows)
 
 
 # أزرار الكيبورد الثابتة اللي بتظهر تحت حقل الكتابة.
@@ -738,6 +854,12 @@ def preview_keyboard(job: Job) -> InlineKeyboardMarkup:
                 )
             ]
         )
+    if not job.artist:
+        suggestion = guess_title_artist_from_filename(job.original_name)
+        if suggestion is not None:
+            s_title, s_artist = suggestion
+            label = f"✨ اقتراح: {s_title[:18]} | {s_artist[:14]}"
+            rows.append([InlineKeyboardButton(label, callback_data=f"suggest:{job.id}")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -809,6 +931,9 @@ def help_text(config: Config) -> str:
         "<b>أوامر مفيدة:</b>\n"
         "/start – البداية وإظهار الأزرار\n"
         "/help – المساعدة\n"
+        "/preset – تعيين فنان/ألبوم افتراضي مؤقت لتعديل سلسلة ملفات\n"
+        "/queue – عرض الملفات المنتظرة في الطابور\n"
+        "/largefiles – طريقة تفعيل الملفات الكبيرة (~2 جيجا)\n"
         "/cancel – إلغاء التعديل الحالي\n\n"
         "<b>ملحوظات:</b>\n"
         "• لو عايز تشيل اسم الفنان أو الألبوم اكتب <code>-</code> أو <code>مسح</code>.\n"
@@ -983,6 +1108,57 @@ class BotHandlers:
             help_text(self.config), parse_mode=ParseMode.HTML, reply_markup=main_keyboard()
         )
 
+    async def largefiles(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        message = update.effective_message
+        if message is None:
+            return
+        await message.reply_text(
+            large_files_text(self.config),
+            parse_mode=ParseMode.HTML,
+            reply_markup=main_keyboard(),
+        )
+
+    async def preset(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        message = update.effective_message
+        if message is None or message.from_user is None:
+            return
+        user_preset = self.service.get_preset(message.from_user.id)
+        await message.reply_text(
+            preset_text(user_preset),
+            parse_mode=ParseMode.HTML,
+            reply_markup=preset_keyboard(user_preset),
+        )
+
+    async def queue(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        message = update.effective_message
+        if message is None or message.from_user is None:
+            return
+        queued = self.service.get_queued_jobs(message.from_user.id)
+        if not queued:
+            await message.reply_text(
+                "📭 مفيش ملفات في الطابور حالياً.",
+                reply_markup=main_keyboard(),
+            )
+            return
+        lines = ["📚 <b>الملفات المنتظرة في الطابور:</b>\n"]
+        rows: list[list[InlineKeyboardButton]] = []
+        for idx, qjob in enumerate(queued, start=1):
+            label = file_display_name(qjob)
+            lines.append(f"{idx}. {esc(label)} — {esc(qjob.title)}")
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"▶️ فتح: {label[:24]}",
+                        callback_data=f"queue:switch:{qjob.id}",
+                    )
+                ]
+            )
+        await message.reply_text(
+            "\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(rows),
+        )
+
     async def cancel(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         message = update.effective_message
         if message is None or message.from_user is None:
@@ -1033,8 +1209,18 @@ class BotHandlers:
             )
             return
 
-        # أي ملف جديد يلغي انتظار النص لملف قديم.
-        self.service.states.pop(key, None)
+        # لو فيه ملف تاني لسه بيتعدّل فعلياً، ما نلغيش حالته بصمت:
+        # نحط الملف الجديد في الطابور (إلا لو كان فيه كابشن تعديل سريع "|").
+        caption_raw = (media.caption or "").strip()
+        active_state = self.service.states.get(key)
+        active_job = (
+            self.service.get_job(active_state.job_id, message.from_user.id)
+            if active_state is not None and active_state.job_id != "__preset__"
+            else None
+        )
+        if active_state is not None and active_job is None and active_state.job_id != "__preset__":
+            self.service.states.pop(key, None)
+        should_queue = active_job is not None and "|" not in caption_raw
 
         status = await message.reply_text("⏳ جاري استلام الملف وفحصه...")
 
@@ -1107,6 +1293,9 @@ class BotHandlers:
                 return
 
             default_title = info.title or humanize_filename(media.file_name or None)
+            user_preset = self.service.get_preset(message.from_user.id)
+            default_artist = info.artist or (user_preset.artist or "")
+            default_album = info.album or (user_preset.album or "")
             now = time.time()
             job = Job(
                 id=job_id,
@@ -1116,22 +1305,20 @@ class BotHandlers:
                 input_path=input_path,
                 original_name=media.file_name or "",
                 title=default_title,
-                artist=info.artist,
-                album=info.album,
+                artist=default_artist,
+                album=default_album,
                 duration=info.duration,
                 size=actual_size,
                 info=info,
                 expires_at=now + self.config.job_ttl_minutes * 60,
             )
             self.service.jobs[job.id] = job
-            self.service.remember_job(job)
-            self.service.states[key] = EditState(job.id, "title")
             job_dir = None  # الملفات دلوقتي ملك الـ job، هتتنضف معاه.
 
             await safe_delete_message(status)
 
             # طريقة سريعة: لو الكابشن فيه "|" نطبّق التعديل على طول.
-            caption = (media.caption or "").strip()
+            caption = caption_raw
             if "|" in caption:
                 try:
                     new_title, new_artist = parse_both_input(caption)
@@ -1141,8 +1328,33 @@ class BotHandlers:
                         parse_mode=ParseMode.HTML,
                     )
                 else:
+                    self.service.remember_job(job)
                     await self._apply_and_send(message, context, job, new_title, new_artist)
                     return
+
+            if should_queue and active_job is not None:
+                pos = self.service.enqueue_job(message.from_user.id, job.id)
+                await message.reply_text(
+                    f"📥 <b>تمت إضافة الملف للطابور (رقم {pos})</b>\n"
+                    f"📌 <b>الملف الجديد:</b> {esc(file_display_name(job))}\n"
+                    f"لسه بنعدّل حالياً: {esc(file_display_name(active_job))}\n\n"
+                    "لما تخلّص الملف الحالي وتضغط «✅ تم تعديل هذا الملف»، هفتحلك الملف اللي عليه الدور تلقائياً.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(
+                        [
+                            [
+                                InlineKeyboardButton(
+                                    "▶️ انتقل للملف الجديد الآن",
+                                    callback_data=f"queue:switch:{job.id}",
+                                )
+                            ]
+                        ]
+                    ),
+                )
+                return
+
+            self.service.remember_job(job)
+            self.service.states[key] = EditState(job.id, "title")
 
             await message.reply_text(
                 preview_text(job),
@@ -1230,7 +1442,6 @@ class BotHandlers:
         status = await message.reply_text("⏳ جاري تجهيز صورة الغلاف...")
         tmp_path = job.work_dir / f"cover-upload-{secrets.token_hex(4)}.img"
         new_cover: Path | None = None
-        old_cover = job.info.cover
         try:
             try:
                 tg_file = await context.bot.get_file(file_id)
@@ -1251,6 +1462,12 @@ class BotHandlers:
                 await safe_edit_message(status, "⚠️ فشل تنزيل الصورة. ابعت الصورة تاني.")
                 return
 
+            if self.service.get_job(job.id, message.from_user.id) is None:
+                await safe_edit_message(
+                    status, "⌛ الجلسة دي انتهت أو تم إنهاؤها. ابعت الملف الصوتي تاني."
+                )
+                return
+
             if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
                 await safe_edit_message(status, "⚠️ الصورة فاضية. ابعت صورة تانية.")
                 return
@@ -1263,10 +1480,11 @@ class BotHandlers:
                 )
                 return
 
-            data = tmp_path.read_bytes()
-            if data.startswith(b"\xff\xd8\xff"):
+            with tmp_path.open("rb") as img_handle:
+                header = img_handle.read(16)
+            if header.startswith(b"\xff\xd8\xff"):
                 new_cover = tmp_path.with_suffix(".jpg")
-            elif data.startswith(b"\x89PNG\r\n\x1a\n"):
+            elif header.startswith(b"\x89PNG\r\n\x1a\n"):
                 new_cover = tmp_path.with_suffix(".png")
             else:
                 await safe_edit_message(
@@ -1276,13 +1494,26 @@ class BotHandlers:
 
             tmp_path.replace(new_cover)
             tmp_path = new_cover
-            job.info.cover = new_cover
             self.service.remember_job(job)
             await safe_delete_message(status)
 
-            ok = await self._apply_and_send(message, context, job, None, None)
+            ok = await self._apply_and_send(
+                message,
+                context,
+                job,
+                None,
+                None,
+                override_cover=new_cover,
+            )
             if not ok:
-                job.info.cover = old_cover
+                with contextlib.suppress(OSError):
+                    new_cover.unlink(missing_ok=True)
+        except Exception:
+            logger.exception("خطأ غير متوقع أثناء معالجة صورة الغلاف")
+            await safe_edit_message(
+                status, "⚠️ حصل خطأ غير متوقع أثناء تجهيز صورة الغلاف. جرّب تاني."
+            )
+            if new_cover is not None:
                 with contextlib.suppress(OSError):
                     new_cover.unlink(missing_ok=True)
         finally:
@@ -1320,15 +1551,18 @@ class BotHandlers:
             if job.info.cover is None:
                 await query.answer("مفيش غلاف أصلاً عشان يتحذف.", show_alert=True)
                 return
-            old_cover = job.info.cover
-            job.info.cover = None
             self.service.remember_job(job)
             await query.answer("هيتم حذف الغلاف 🗑")
-            ok = await self._apply_and_send(
-                query.message, context, job, None, None, user_id=query.from_user.id
+            await self._apply_and_send(
+                query.message,
+                context,
+                job,
+                None,
+                None,
+                user_id=query.from_user.id,
+                override_cover=None,
+                change_cover=True,
             )
-            if not ok:
-                job.info.cover = old_cover
             return
 
         self.service.states[key] = EditState(job.id, action)
@@ -1366,6 +1600,100 @@ class BotHandlers:
         key = self._key(query.message.chat.id, query.from_user.id)
         self.service.states[key] = EditState(job.id, "title")
         self.service.remember_job(job)
+        await query.message.reply_text(
+            preview_text(job),
+            parse_mode=ParseMode.HTML,
+            reply_markup=preview_keyboard(job),
+        )
+
+    async def on_suggest_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        if query is None or query.message is None or query.from_user is None:
+            return
+        match = re.fullmatch(r"suggest:([0-9a-f]+)", query.data or "")
+        if match is None:
+            await query.answer()
+            return
+        job = self.service.get_job(match.group(1), query.from_user.id)
+        if job is None:
+            await query.answer("⌛ صلاحية الجلسة دي انتهت.", show_alert=True)
+            return
+        suggestion = guess_title_artist_from_filename(job.original_name)
+        if suggestion is None:
+            await query.answer("مفيش اقتراح متاح للملف ده.", show_alert=True)
+            return
+        new_title, new_artist = suggestion
+        await query.answer("جاري تطبيق الاقتراح ✨")
+        await self._apply_and_send(
+            query.message,
+            context,
+            job,
+            new_title,
+            new_artist,
+            user_id=query.from_user.id,
+        )
+
+    async def on_preset_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        if query is None or query.message is None or query.from_user is None:
+            return
+        match = re.fullmatch(r"preset:(artist|album|clear)", query.data or "")
+        if match is None:
+            await query.answer()
+            return
+        action = match.group(1)
+        user_id = query.from_user.id
+        key = self._key(query.message.chat.id, user_id)
+        user_preset = self.service.get_preset(user_id)
+        if action == "clear":
+            user_preset.artist = None
+            user_preset.album = None
+            if self.service.states.get(key) and self.service.states[key].job_id == "__preset__":
+                self.service.states.pop(key, None)
+            await query.answer("تم مسح القيم الافتراضية ✅")
+            await safe_edit_message(
+                query.message,
+                preset_text(user_preset),
+                parse_mode=ParseMode.HTML,
+                reply_markup=preset_keyboard(user_preset),
+            )
+            return
+        mode = f"preset_{action}"
+        self.service.states[key] = EditState("__preset__", mode)
+        await query.answer()
+        prompt = (
+            "🎤 اكتب اسم الفنان الافتراضي الجديد (أو <code>-</code> لمسحه):"
+            if action == "artist"
+            else "💿 اكتب اسم الألبوم الافتراضي الجديد (أو <code>-</code> لمسحه):"
+        )
+        await query.message.reply_text(
+            prompt, parse_mode=ParseMode.HTML, reply_markup=main_keyboard()
+        )
+
+    async def on_queue_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        if query is None or query.message is None or query.from_user is None:
+            return
+        match = re.fullmatch(r"queue:switch:([0-9a-f]+)", query.data or "")
+        if match is None:
+            await query.answer()
+            return
+        user_id = query.from_user.id
+        target_id = match.group(1)
+        job = self.service.get_job(target_id, user_id)
+        if job is None:
+            await query.answer("⌛ صلاحية الملف ده انتهت.", show_alert=True)
+            return
+        if user_id in self.service.queues:
+            self.service.queues[user_id] = [
+                jid for jid in self.service.queues[user_id] if jid != target_id
+            ]
+            if not self.service.queues[user_id]:
+                self.service.queues.pop(user_id, None)
+        key = self._key(query.message.chat.id, user_id)
+        self.service.remember_job(job)
+        self.service.states[key] = EditState(job.id, "title")
+        await query.answer("تم التبديل للملف ✅")
         await query.message.reply_text(
             preview_text(job),
             parse_mode=ParseMode.HTML,
@@ -1435,6 +1763,22 @@ class BotHandlers:
                 await self.service.forget_job(user_id, target_id)
             else:
                 self.service.states.pop(key, None)
+            next_job = self.service.pop_next_queued(user_id)
+            if next_job is not None:
+                self.service.remember_job(next_job)
+                self.service.states[key] = EditState(next_job.id, "title")
+                await message.reply_text(
+                    "✅ <b>تمام، خلصنا الملف السابق.</b>\n"
+                    "▶️ بنبدأ تلقائياً في الملف اللي عليه الدور في الطابور:",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=main_keyboard(),
+                )
+                await message.reply_text(
+                    preview_text(next_job),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=preview_keyboard(next_job),
+                )
+                return
             await message.reply_text(
                 "✅ <b>تمام، خلصنا الملف ده.</b>\n\n"
                 "📝 <b>الحالة:</b> جاهز لاستقبال ملف جديد.\n"
@@ -1474,11 +1818,15 @@ class BotHandlers:
                     reply_markup=main_keyboard(),
                 )
                 return
-            old_cover = job.info.cover
-            job.info.cover = None
-            ok = await self._apply_and_send(message, context, job, None, None)
-            if not ok:
-                job.info.cover = old_cover
+            await self._apply_and_send(
+                message,
+                context,
+                job,
+                None,
+                None,
+                override_cover=None,
+                change_cover=True,
+            )
             return
 
         self.service.states[key] = EditState(job.id, action)
@@ -1509,6 +1857,30 @@ class BotHandlers:
         state = self.service.states.get(key)
         if state is None:
             return  # مفيش تعديل مستني نص؛ نتجاهل الرسالة بهدوء.
+
+        if state.mode in ("preset_artist", "preset_album"):
+            user_preset = self.service.get_preset(message.from_user.id)
+            try:
+                if state.mode == "preset_artist":
+                    value = normalize_artist_value(text, strict=True)
+                    user_preset.artist = value or None
+                else:
+                    value = normalize_album_value(text, strict=True)
+                    user_preset.album = value or None
+            except AudioEditError as exc:
+                await message.reply_text(
+                    f"⚠️ {esc(str(exc))}",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=main_keyboard(),
+                )
+                return
+            self.service.states.pop(key, None)
+            await message.reply_text(
+                preset_text(user_preset),
+                parse_mode=ParseMode.HTML,
+                reply_markup=preset_keyboard(user_preset),
+            )
+            return
 
         job = self.service.get_job(state.job_id, message.from_user.id)
         if job is None:
@@ -1575,147 +1947,200 @@ class BotHandlers:
         new_album: str | None = None,
         *,
         user_id: int | None = None,
+        override_cover: Path | None = None,
+        change_cover: bool = False,
     ) -> bool:
         if user_id is None:
             if message.from_user is None:
                 return False
             user_id = message.from_user.id
         state_key = self._key(message.chat_id, user_id)
-        title = new_title if new_title is not None else job.title
-        artist = new_artist if new_artist is not None else job.artist
-        album = new_album if new_album is not None else job.album
 
-        try:
-            title = clean_tag_text(title, MAX_TITLE_LEN, "اسم المقطع", strict=True) or job.title
-            artist = clean_tag_text(artist, MAX_ARTIST_LEN, "اسم الفنان", strict=True)
-            album = clean_tag_text(album, MAX_ALBUM_LEN, "اسم الألبوم", strict=True)
-        except AudioEditError as exc:
-            await message.reply_text(
-                f"⚠️ {esc(str(exc))}{current_file_note(job)}",
-                parse_mode=ParseMode.HTML,
-                reply_markup=main_keyboard(),
-            )
-            return False
+        async with job.lock:
+            title = new_title if new_title is not None else job.title
+            artist = new_artist if new_artist is not None else job.artist
+            album = new_album if new_album is not None else job.album
 
-        status = await message.reply_text(
-            f"⏳ جاري تعديل الملف: {file_display_name(job)}..."
-        )
-        with contextlib.suppress(TelegramError):
-            await context.bot.send_chat_action(
-                chat_id=message.chat_id,
-                action=ChatAction.UPLOAD_DOCUMENT,
-            )
-
-        job.output_counter += 1
-        output_path = job.work_dir / f"out-{job.output_counter}.mp3"
-        upload_limit = self.config.max_upload_mb * 1024 * 1024
-
-        io_timeout = 1800 if self.config.using_local_api else 240
-        try:
-            new_info = await asyncio.to_thread(
-                render_mp3,
-                job.input_path,
-                output_path,
-                job.info,
-                title,
-                artist,
-                album=album,
-            )
-
-            output_size = output_path.stat().st_size
-            if self.config.max_upload_mb > 0 and output_size > upload_limit:
-                raise AudioEditError(
-                    f"الملف بعد التعديل حجمه {format_size(output_size)}، وده أكبر من الحد اللي متحدد في إعدادات البوت "
-                    f"({self.config.max_upload_mb} ميجا). "
-                    "زود MAX_UPLOAD_MB أو خليها 0 (لو شغّال Bot API محلي)، أو قصّ الملف وجرّب تاني."
-                )
-
-            job.title = title
-            job.artist = artist
-            job.album = album
-            job.duration = new_info.duration
-            job.expires_at = time.time() + self.config.job_ttl_minutes * 60
-            self.service.remember_job(job)
-
-            with output_path.open("rb") as audio_file:
-                await message.reply_audio(
-                    audio=audio_file,
-                    title=job.title,
-                    performer=job.artist or None,
-                    duration=max(1, int(round(job.duration))),
-                    filename=build_filename(job.title, job.artist),
-                    caption=result_caption(job),
+            try:
+                title = clean_tag_text(title, MAX_TITLE_LEN, "اسم المقطع", strict=True) or job.title
+                artist = clean_tag_text(artist, MAX_ARTIST_LEN, "اسم الفنان", strict=True)
+                album = clean_tag_text(album, MAX_ALBUM_LEN, "اسم الألبوم", strict=True)
+            except AudioEditError as exc:
+                await message.reply_text(
+                    f"⚠️ {esc(str(exc))}{current_file_note(job)}",
                     parse_mode=ParseMode.HTML,
-                    reply_markup=again_keyboard(job.id),
-                    read_timeout=io_timeout,
-                    write_timeout=io_timeout,
+                    reply_markup=main_keyboard(),
+                )
+                return False
+
+            status = await message.reply_text(
+                f"⏳ جاري تعديل الملف: {file_display_name(job)}..."
+            )
+            with contextlib.suppress(TelegramError):
+                await context.bot.send_chat_action(
+                    chat_id=message.chat_id,
+                    action=ChatAction.UPLOAD_DOCUMENT,
                 )
 
-            # النجاح اتأكد، دلوقتي نلغي انتظار النص.
-            self.service.states.pop(state_key, None)
+            job.output_counter += 1
+            output_path = job.work_dir / f"out-{job.output_counter}.mp3"
+            upload_limit = self.config.max_upload_mb * 1024 * 1024
 
-            # مش محتاجين نسيبه ملفات ناتجة قديمة على الديسك.
-            for old_output in job.work_dir.glob("out-*.mp3"):
-                if old_output != output_path:
-                    with contextlib.suppress(OSError):
-                        old_output.unlink()
-            return True
-        except AudioEditError as exc:
-            await safe_delete_message(status)
-            await message.reply_text(
-                f"⚠️ {esc(str(exc))}{current_file_note(job)}",
-                parse_mode=ParseMode.HTML,
-                reply_markup=main_keyboard(),
-            )
-            return False
-        except RetryAfter:
-            await safe_delete_message(status)
-            await message.reply_text(
-                "⏳ تيليجرام مشغول شوية. استنى ثواني وجرّب تاني." + current_file_note(job),
-                parse_mode=ParseMode.HTML,
-                reply_markup=main_keyboard(),
-            )
-            return False
-        except BadRequest as exc:
-            logger.warning("send_audio failed: %s", exc)
-            await safe_delete_message(status)
-            await message.reply_text(
-                "⚠️ تيليجرام رفض إرسال الملف بعد التعديل. "
-                + (
-                    f"الحد المحدد في الإعدادات {self.config.max_upload_mb} ميجا. "
-                    if self.config.max_upload_mb > 0
-                    else "ده غالباً بسبب حد Bot API السحابي بتاع تيليجرام. "
-                         "لو عايز تبعت ملفات لحد 2 جيجا، افتح صفحة الإعداد وكمّل خطوة «فعّل الملفات الكبيرة». "
+            old_cover = job.info.cover
+            if change_cover or override_cover is not None:
+                render_info = AudioInfo(
+                    duration=job.info.duration,
+                    bitrate_kbps=job.info.bitrate_kbps,
+                    channels=job.info.channels,
+                    sample_rate=job.info.sample_rate,
+                    codec=job.info.codec,
+                    is_mp3=job.info.is_mp3,
+                    title=job.info.title,
+                    artist=job.info.artist,
+                    cover=override_cover,
+                    album=job.info.album,
                 )
-                + "جرّب تاني." + current_file_note(job),
-                parse_mode=ParseMode.HTML,
-                reply_markup=main_keyboard(),
-            )
-            return False
-        except TelegramError as exc:
-            logger.warning("Telegram error while sending result: %s", exc)
-            await safe_delete_message(status)
-            await message.reply_text(
-                "⚠️ حصلت مشكلة في الاتصال بتيليجرام أثناء الإرسال. جرّب تاني."
-                + current_file_note(job),
-                parse_mode=ParseMode.HTML,
-                reply_markup=main_keyboard(),
-            )
-            return False
-        except Exception:
-            logger.exception("خطأ غير متوقع أثناء تعديل الملف")
-            await safe_delete_message(status)
-            await message.reply_text(
-                "⚠️ حصل خطأ غير متوقع أثناء تعديل الملف. جرّب تاني."
-                + current_file_note(job),
-                parse_mode=ParseMode.HTML,
-                reply_markup=main_keyboard(),
-            )
-            return False
-        finally:
-            with contextlib.suppress(OSError):
-                if output_path.exists() and output_path.stat().st_size == 0:
-                    output_path.unlink()
+            else:
+                render_info = job.info
+
+            io_timeout = 1800 if self.config.using_local_api else 240
+            try:
+                new_info = await asyncio.to_thread(
+                    render_mp3,
+                    job.input_path,
+                    output_path,
+                    render_info,
+                    title,
+                    artist,
+                    album=album,
+                )
+
+                output_size = output_path.stat().st_size
+                if self.config.max_upload_mb > 0 and output_size > upload_limit:
+                    raise AudioEditError(
+                        f"الملف بعد التعديل حجمه {format_size(output_size)}، وده أكبر من الحد اللي متحدد في إعدادات البوت "
+                        f"({self.config.max_upload_mb} ميجا). "
+                        "زود MAX_UPLOAD_MB أو خليها 0 (لو شغّال Bot API محلي)، أو قصّ الملف وجرّب تاني."
+                    )
+
+                with output_path.open("rb") as audio_file:
+                    await message.reply_audio(
+                        audio=audio_file,
+                        title=title,
+                        performer=artist or None,
+                        duration=max(1, int(round(new_info.duration))),
+                        filename=build_filename(title, artist),
+                        caption=result_caption(
+                            Job(
+                                id=job.id,
+                                user_id=job.user_id,
+                                chat_id=job.chat_id,
+                                work_dir=job.work_dir,
+                                input_path=job.input_path,
+                                original_name=job.original_name,
+                                title=title,
+                                artist=artist,
+                                album=album,
+                                duration=new_info.duration,
+                                size=output_size,
+                                info=render_info,
+                                expires_at=job.expires_at,
+                            )
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=again_keyboard(job.id),
+                        read_timeout=io_timeout,
+                        write_timeout=io_timeout,
+                    )
+
+                job.title = title
+                job.artist = artist
+                job.album = album
+                job.duration = new_info.duration
+                if change_cover or override_cover is not None:
+                    job.info.cover = override_cover
+                job.expires_at = time.time() + self.config.job_ttl_minutes * 60
+                self.service.remember_job(job)
+
+                # كاش نسخة MP3 بعد أول تحويل لصيغة غير MP3 لتسريع التعديلات التالية.
+                if not job.info.is_mp3:
+                    cached_mp3 = job.work_dir / "cached.mp3"
+                    try:
+                        shutil.copy2(output_path, cached_mp3)
+                        job.input_path = cached_mp3
+                        job.info.is_mp3 = True
+                    except OSError:
+                        pass
+
+                # حذف رسالة الانتظار بعد نجاح الإرسال لإبقاء الشات نظيفاً.
+                await safe_delete_message(status)
+
+                # النجاح اتأكد، دلوقتي نلغي انتظار النص.
+                self.service.states.pop(state_key, None)
+
+                # مش محتاجين نسيب ملفات ناتجة قديمة على الديسك.
+                for old_output in job.work_dir.glob("out-*.mp3"):
+                    if old_output != output_path:
+                        with contextlib.suppress(OSError):
+                            old_output.unlink()
+                return True
+            except AudioEditError as exc:
+                await safe_delete_message(status)
+                await message.reply_text(
+                    f"⚠️ {esc(str(exc))}{current_file_note(job)}",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=main_keyboard(),
+                )
+                return False
+            except RetryAfter:
+                await safe_delete_message(status)
+                await message.reply_text(
+                    "⏳ تيليجرام مشغول شوية. استنى ثواني وجرّب تاني." + current_file_note(job),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=main_keyboard(),
+                )
+                return False
+            except BadRequest as exc:
+                logger.warning("send_audio failed: %s", exc)
+                await safe_delete_message(status)
+                await message.reply_text(
+                    "⚠️ تيليجرام رفض إرسال الملف بعد التعديل. "
+                    + (
+                        f"الحد المحدد في الإعدادات {self.config.max_upload_mb} ميجا. "
+                        if self.config.max_upload_mb > 0
+                        else "ده غالباً بسبب حد Bot API السحابي بتاع تيليجرام. "
+                             "لو عايز تبعت ملفات لحد 2 جيجا، ابعت /largefiles عشان تفعّل السيرفر المحلي. "
+                    )
+                    + "جرّب تاني." + current_file_note(job),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=main_keyboard(),
+                )
+                return False
+            except TelegramError as exc:
+                logger.warning("Telegram error while sending result: %s", exc)
+                await safe_delete_message(status)
+                await message.reply_text(
+                    "⚠️ حصلت مشكلة في الاتصال بتيليجرام أثناء الإرسال. جرّب تاني."
+                    + current_file_note(job),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=main_keyboard(),
+                )
+                return False
+            except Exception:
+                logger.exception("خطأ غير متوقع أثناء تعديل الملف")
+                await safe_delete_message(status)
+                await message.reply_text(
+                    "⚠️ حصل خطأ غير متوقع أثناء تعديل الملف. جرّب تاني."
+                    + current_file_note(job),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=main_keyboard(),
+                )
+                return False
+            finally:
+                _ = old_cover
+                with contextlib.suppress(OSError):
+                    if output_path.exists() and output_path.stat().st_size == 0:
+                        output_path.unlink()
 
     # ---- معالج الأخطاء العام ----
 
@@ -1780,6 +2205,9 @@ def build_application(config: Config) -> Application:
     application.add_handler(CommandHandler(["start"], handlers.start))
     application.add_handler(CommandHandler(["help"], handlers.help))
     application.add_handler(CommandHandler(["cancel"], handlers.cancel))
+    application.add_handler(CommandHandler(["preset"], handlers.preset))
+    application.add_handler(CommandHandler(["queue"], handlers.queue))
+    application.add_handler(CommandHandler(["largefiles"], handlers.largefiles))
 
     # صور الغلاف بتتعامل قبل ملفات المستندات عشان الصور ما تتحسبش مستند غير مدعوم.
     application.add_handler(
@@ -1795,7 +2223,7 @@ def build_application(config: Config) -> Application:
         MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.on_text), group=1
     )
     # الأوامر المعروفة بتتعامل في group=0، فالمعالج ده لازم يستثنيها.
-    known_commands = filters.Regex(r"(?i)^/(start|help|cancel)(?:@\w+)?(?:\s|$)")
+    known_commands = filters.Regex(r"(?i)^/(start|help|cancel|preset|queue|largefiles)(?:@\w+)?(?:\s|$)")
     application.add_handler(
         MessageHandler(filters.COMMAND & ~known_commands, handlers.unknown_command), group=1
     )
@@ -1808,6 +2236,19 @@ def build_application(config: Config) -> Application:
     )
     application.add_handler(
         CallbackQueryHandler(handlers.on_again_callback, pattern=r"^again:[0-9a-f]+$")
+    )
+    application.add_handler(
+        CallbackQueryHandler(handlers.on_suggest_callback, pattern=r"^suggest:[0-9a-f]+$")
+    )
+    application.add_handler(
+        CallbackQueryHandler(
+            handlers.on_preset_callback, pattern=r"^preset:(artist|album|clear)$"
+        )
+    )
+    application.add_handler(
+        CallbackQueryHandler(
+            handlers.on_queue_callback, pattern=r"^queue:switch:[0-9a-f]+$"
+        )
     )
     application.add_handler(CallbackQueryHandler(handlers.on_unknown_callback))
 

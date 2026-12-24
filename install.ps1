@@ -194,6 +194,18 @@ function Ensure-TelegramBotApi {
     try {
         New-Item -ItemType Directory -Force -Path $dest | Out-Null
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 300
+        try {
+            $shaFile = "$zip.sha256"
+            Invoke-WebRequest -Uri "$url.sha256" -OutFile $shaFile -UseBasicParsing -TimeoutSec 30
+            $expected = ((Get-Content $shaFile -Raw).Trim() -split "\s+")[0].ToLower()
+            $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+            Remove-Item -Force $shaFile -ErrorAction SilentlyContinue
+            if ($expected -and ($expected -ne $actual)) {
+                Remove-Item -Force $zip -ErrorAction SilentlyContinue
+                Warn "بصمة SHA-256 لسيرفر Bot API المحلي غير مطابقة. صفحة الإعداد هتحاول تنزّله تاني."
+                return
+            }
+        } catch {}
         if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
         Expand-Archive -Path $zip -DestinationPath $extract -Force
         $exe = Get-ChildItem -Path $extract -Recurse -Filter "telegram-bot-api.exe" | Select-Object -First 1
@@ -266,6 +278,25 @@ function Open-Browser($url) {
     }
 }
 
+function Open-BrowserWhenReady($url, $port) {
+    $job = Start-Job -ScriptBlock {
+        param($u, $p)
+        for ($i = 0; $i -lt 40; $i++) {
+            try {
+                $client = New-Object System.Net.Sockets.TcpClient
+                $client.Connect("127.0.0.1", [int]$p)
+                $client.Close()
+                Start-Process $u
+                return
+            } catch {
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        try { Start-Process $u } catch {}
+    } -ArgumentList $url, $port
+    return $job
+}
+
 # ---- main ----
 Write-Host ""
 Write-Host "══════════════════════════════════════════════" -ForegroundColor Cyan
@@ -277,12 +308,8 @@ Write-Host ""
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
 Ensure-Python
-# جهّز المجلد الهدف لو محتاجين نحط ffmpeg محمول قبل fetch
-if (-not ((Test-Path "bot.py") -and (Test-Path "setup_server.py"))) {
-    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-}
-Ensure-Ffmpeg
 Fetch-Repo
+Ensure-Ffmpeg
 Ensure-TelegramBotApi
 $venvPy = Setup-Venv
 
@@ -293,6 +320,5 @@ Say "🌐 هفتح صفحة الإعداد على: $url"
 Say "   (لو ما فتحتش تلقائياً، افتح الرابط ده في المتصفح)"
 Say ""
 
-Start-Sleep -Milliseconds 300
-Open-Browser $url
+Open-BrowserWhenReady $url $Port | Out-Null
 & $venvPy setup_server.py --port $Port --no-open

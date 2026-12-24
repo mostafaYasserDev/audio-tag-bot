@@ -153,18 +153,36 @@ ensure_telegram_bot_api() {
   url="https://github.com/SwissCore92/telegram-bot-api-bin/releases/download/${tag}/${asset}"
   tmpdir="$(mktemp -d 2>/dev/null || mktemp -d -t atb-tba)"
 
-  if curl -fsSL --retry 2 --max-time 300 "$url" -o "$tmpdir/$asset" && tar -xzf "$tmpdir/$asset" -C "$tmpdir"; then
-    found="$(find "$tmpdir" -type f -name telegram-bot-api | head -n 1)"
-    if [ -n "$found" ]; then
-      mkdir -p "$dest_dir"
-      cp "$found" "$dest_dir/telegram-bot-api"
-      chmod +x "$dest_dir/telegram-bot-api"
-      local lic
-      lic="$(find "$tmpdir" -type f -name 'LICENSE*' | head -n 1)"
-      [ -n "$lic" ] && cp "$lic" "$dest_dir/" 2>/dev/null || true
-      say "✅ تم تجهيز سيرفر Bot API المحلي (الملفات الكبيرة)."
+  if curl -fsSL --retry 2 --max-time 300 "$url" -o "$tmpdir/$asset"; then
+    if curl -fsSL --max-time 30 "${url}.sha256" -o "$tmpdir/${asset}.sha256" 2>/dev/null; then
+      local expected actual=""
+      expected="$(awk '{print tolower($1); exit}' "$tmpdir/${asset}.sha256" 2>/dev/null || true)"
+      if need_cmd sha256sum; then
+        actual="$(sha256sum "$tmpdir/$asset" | awk '{print tolower($1)}')"
+      elif need_cmd shasum; then
+        actual="$(shasum -a 256 "$tmpdir/$asset" | awk '{print tolower($1)}')"
+      fi
+      if [ -n "$expected" ] && [ -n "$actual" ] && [ "$expected" != "$actual" ]; then
+        warn "بصمة SHA-256 لسيرفر Bot API المحلي غير مطابقة. صفحة الإعداد هتحاول تنزّله تاني."
+        rm -rf "$tmpdir" 2>/dev/null || true
+        return 0
+      fi
+    fi
+    if tar -xzf "$tmpdir/$asset" -C "$tmpdir"; then
+      found="$(find "$tmpdir" -type f -name telegram-bot-api | head -n 1)"
+      if [ -n "$found" ]; then
+        mkdir -p "$dest_dir"
+        cp "$found" "$dest_dir/telegram-bot-api"
+        chmod +x "$dest_dir/telegram-bot-api"
+        local lic
+        lic="$(find "$tmpdir" -type f -name 'LICENSE*' | head -n 1)"
+        [ -n "$lic" ] && cp "$lic" "$dest_dir/" 2>/dev/null || true
+        say "✅ تم تجهيز سيرفر Bot API المحلي (الملفات الكبيرة)."
+      else
+        warn "فشل استخراج سيرفر Bot API المحلي. صفحة الإعداد هتحاول تنزّله تلقائياً."
+      fi
     else
-      warn "فشل استخراج سيرفر Bot API المحلي. صفحة الإعداد هتحاول تنزّله تلقائياً."
+      warn "فشل فك أرشيف سيرفر Bot API المحلي. صفحة الإعداد هتحاول تنزّله وقت الحفظ."
     fi
   else
     warn "تعذر تنزيل سيرفر Bot API المحلي دلوقتي. صفحة الإعداد هتحاول تنزّله وقت الحفظ."
@@ -228,7 +246,16 @@ setup_venv() {
 
 open_browser() {
   local url="$1"
-  ( sleep 2
+  local port="${2:-8765}"
+  (
+    i=0
+    while [ "$i" -lt 40 ]; do
+      if python3 -c "import socket; s=socket.create_connection(('127.0.0.1', ${port}), 0.25); s.close()" >/dev/null 2>&1; then
+        break
+      fi
+      i=$((i + 1))
+      sleep 0.25
+    done
     if need_cmd xdg-open; then xdg-open "$url" >/dev/null 2>&1 || true
     elif need_cmd open; then open "$url" >/dev/null 2>&1 || true
     elif need_cmd sensible-browser; then sensible-browser "$url" >/dev/null 2>&1 || true
@@ -258,7 +285,7 @@ main() {
   say "🌐 هفتح صفحة الإعداد على: ${url}"
   say "   (لو ما فتحتش تلقائياً، افتح الرابط ده في المتصفح)"
   say ""
-  open_browser "$url"
+  open_browser "$url" "$port"
   exec .venv/bin/python setup_server.py --port "$port" --no-open
 }
 

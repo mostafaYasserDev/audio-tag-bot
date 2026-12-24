@@ -1105,6 +1105,46 @@ class BotFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.click("weird:data", preview)
         self.assertEqual(self.api.answered_callbacks[-1], "الزر ده مش متاح دلوقتي.")
 
+    async def test_queue_preset_and_largefiles_command(self) -> None:
+        # /largefiles يعرض شرحاً واضحاً.
+        await self.send_text("/largefiles")
+        self.assertIn("الملفات الكبيرة", self.api.sent_messages[-1]["text"])
+
+        # /preset يسمح بتحديد فنان افتراضي مؤقت يُطبّق على الملف الجديد الفارغ من الفنان.
+        await self.send_text("/preset")
+        preset_msg = self.api.sent_messages[-1]
+        await self.click("preset:artist", preset_msg)
+        await self.send_text("فنان افتراضي")
+        self.assertIn("فنان افتراضي", self.api.sent_messages[-1]["text"])
+
+        await self.send_voice("voice_ogg")
+        first_preview = self._latest_preview()
+        self.assertIn("فنان افتراضي", first_preview["text"])
+
+        # إرسال ملف ثاني أثناء انتظار تعديل الملف الأول يضيفه للطابور ولا يلغي الأول.
+        await self.send_audio("audio_m4a")
+        self.assertIn("للطابور", self.api.sent_messages[-1]["text"])
+        await self.send_text("/queue")
+        self.assertIn("plain.m4a", self.api.sent_messages[-1]["text"])
+
+        # عند إنهاء الملف الأول بـ BTN_DONE ينتقل تلقائياً للملف التالي في الطابور.
+        await self.send_text(BTN_DONE)
+        self.assertIn("plain.m4a", self._latest_preview()["text"])
+
+    async def test_status_message_deleted_on_success_and_mp3_cached(self) -> None:
+        await self.send_audio("audio_m4a")
+        preview = self._latest_preview()
+        job_id = self._job_id_from_preview(preview)
+        self.assertFalse(self.service.jobs[job_id].info.is_mp3)
+
+        deleted_before = len(self.api.deleted_messages)
+        await self.send_text("اسم M4A جديد")
+        # حذف رسالة الانتظار بعد نجاح الإرسال.
+        self.assertGreater(len(self.api.deleted_messages), deleted_before)
+        # تم تحويل الملف وتخزين نسخة MP3 مؤقتة لتسريع التعديلات التالية.
+        self.assertTrue(self.service.jobs[job_id].info.is_mp3)
+        self.assertEqual(self.service.jobs[job_id].input_path.name, "cached.mp3")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
