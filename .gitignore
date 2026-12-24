@@ -10,3 +10,5 @@ tests/.tmp/
 bot.log
 tools/
 web/__pycache__/
+.bot-api-data/
+.bot-api.log

@@ -1,58 +1,137 @@
 (() => {
   'use strict';
 
-  const TOKEN_KEY = window.SETUP_TOKEN || '';
+  const tokenMeta = document.querySelector('meta[name="setup-token"]');
+  const TOKEN_KEY = tokenMeta ? tokenMeta.getAttribute('content') || '' : '';
   const $ = (id) => document.getElementById(id);
 
+  const TOKEN_RE = /^\d+:[A-Za-z0-9_-]{20,}$/;
+  const ID_RE = /^\d{4,20}$/;
+  const API_ID_RE = /^\d{4,12}$/;
+  const API_HASH_RE = /^[0-9a-fA-F]{32}$/;
+
   const els = {
+    statusPill: $('statusPill'),
+    statusPillText: $('statusPillText'),
+    alert: $('alert'),
+    wizard: $('wizard'),
+    successView: $('successView'),
+    stepper: $('stepper'),
+    stepperFill: $('stepperFill'),
+    stepperItems: Array.from(document.querySelectorAll('.stepper-item')),
+    stepItems: [null, $('step1'), $('step2'), $('step3'), $('step4')],
+    stepHeads: Array.from(document.querySelectorAll('[data-step-head]')),
+
     token: $('token'),
     ownerId: $('ownerId'),
+    apiId: $('apiId'),
+    apiHash: $('apiHash'),
     toggleToken: $('toggleToken'),
     verifyBtn: $('verifyBtn'),
+    ownerNextBtn: $('ownerNextBtn'),
+    apiNextBtn: $('apiNextBtn'),
+    tokenState: $('tokenState'),
+    ownerState: $('ownerState'),
+    apiInputState: $('apiInputState'),
+
+    step1Summary: $('step1Summary'),
+    step2Summary: $('step2Summary'),
+    step3Summary: $('step3Summary'),
+    step4Summary: $('step4Summary'),
+
+    readyToken: $('readyToken'),
+    readyOwner: $('readyOwner'),
+    readyApi: $('readyApi'),
+
     saveAndStartBtn: $('saveAndStartBtn'),
+    launchPanel: $('launchPanel'),
+    launchItems: [$('launchStep1'), $('launchStep2'), $('launchStep3')],
+    launchNote: $('launchNote'),
+
+    successBot: $('successBot'),
+    botOpenLink: $('botOpenLink'),
+    editConfigBtn: $('editConfigBtn'),
+
+    manageDot: $('manageDot'),
+    runState: $('runState'),
+    runHint: $('runHint'),
+    apiState: $('apiState'),
+    apiHint: $('apiHint'),
+    botState: $('botState'),
+    botHint: $('botHint'),
     refreshBtn: $('refreshBtn'),
     restartBtn: $('restartBtn'),
     stopBtn: $('stopBtn'),
-    alert: $('alert'),
-    statusPill: $('statusPill'),
-    statusPillText: $('statusPillText'),
-    runState: $('runState'),
-    runHint: $('runHint'),
-    botCardTitle: $('botCardTitle'),
-    botCardSub: $('botCardSub'),
-    botOpenLink: $('botOpenLink'),
     logBox: $('logBox'),
   };
 
-  let hasSavedToken = false;
-  let busy = false;
+  const st = {
+    savedToken: false,
+    savedOwner: false,
+    savedApi: false,
+    tokenMasked: '',
+    apiHashMasked: '',
+    verifiedToken: '',
+    botUsername: '',
+    botName: '',
+    activeStep: 1,
+    editing: false,
+    running: false,
+    configured: false,
+    largeReady: false,
+    apiRunning: false,
+    launching: false,
+    busy: false,
+  };
+
+  let launchTimers = [];
+  let launchPhase = 0;
+
+  // ---------- Helpers ----------
 
   function showAlert(message, type) {
     if (!message) {
-      els.alert.className = 'alert';
+      els.alert.className = 'alert liquid-alert';
       els.alert.textContent = '';
       return;
     }
-    els.alert.className = 'alert show alert-' + (type || 'info');
+    els.alert.className = 'alert liquid-alert show alert-' + (type || 'info');
     els.alert.textContent = message;
   }
 
-  function setBusy(button, isBusy) {
+  function setLoading(button, isLoading) {
     if (!button) return;
-    button.disabled = isBusy;
-    button.classList.toggle('loading', isBusy);
+    button.classList.toggle('loading', isLoading);
+    button.disabled = isLoading;
   }
 
-  function setAllBusy(isBusy) {
-    busy = isBusy;
-    [els.verifyBtn, els.saveAndStartBtn, els.refreshBtn, els.restartBtn, els.stopBtn].forEach((btn) => {
-      if (btn) btn.disabled = isBusy;
-    });
+  function setPill(state, text) {
+    els.statusPill.dataset.state = state;
+    els.statusPillText.textContent = text;
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (_) { /* fall through to legacy */ }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (!ok) throw new Error('copy failed');
   }
 
   async function api(path, options) {
     const opts = Object.assign({ headers: {} }, options || {});
-    opts.headers = Object.assign({ 'Accept': 'application/json' }, opts.headers || {});
+    opts.headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
     if (opts.body !== undefined) {
       opts.headers['Content-Type'] = 'application/json';
       opts.headers['X-Setup-Token'] = TOKEN_KEY;
@@ -61,32 +140,261 @@
     } else {
       opts.method = opts.method || 'GET';
     }
-    const res = await fetch(path, opts);
+
+    let timer = null;
+    if (opts.timeoutMs) {
+      const ctrl = new AbortController();
+      const ms = opts.timeoutMs;
+      timer = setTimeout(() => ctrl.abort(), ms);
+      opts.signal = ctrl.signal;
+      delete opts.timeoutMs;
+    }
+
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('الطلب أخد وقت أطول من المتوقع. استنى شوية وجرب تاني.');
+      }
+      throw new Error('تعذر الاتصال بالصفحة المحلية. اتأكد إنها لسه شغالة وجرب تاني.');
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
     const text = await res.text();
     let data = {};
-    try { data = text ? JSON.parse(text) : {}; } catch (_) {
-      throw new Error('الصفحة المحلية ردّت رد غير متوقع. جرب تحديث الصفحة (F5).');
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch (_) {
+      throw new Error('رد الصفحة المحلية غير متوقع. اعمل تحديث للصفحة (F5) وجرب تاني.');
     }
     if (res.status === 403 && data && /جلسة|انتهت/.test(String(data.error || ''))) {
-      setTimeout(() => window.location.reload(), 600);
-      throw new Error('تم تحديث الجلسة تلقائياً... جرّب تاني بعد لحظة.');
+      setTimeout(() => window.location.reload(), 500);
+      throw new Error('تم تحديث الصفحة تلقائياً... جرّب تاني بعد لحظة.');
     }
-    if (!res.ok && data && data.error) {
+    if ((!res.ok || data.ok === false) && data.error) {
       const err = new Error(data.error);
       err.payload = data;
       throw err;
     }
-    if (data && data.ok === false && data.error) {
-      const err = new Error(data.error);
-      err.payload = data;
-      throw err;
+    if (!res.ok) {
+      throw new Error('حصل خطأ غير متوقع (' + res.status + ').');
     }
     return data;
   }
 
-  function setPill(state, text) {
-    els.statusPill.dataset.state = state;
-    els.statusPillText.textContent = text;
+  // ---------- Validity ----------
+
+  function tokenDone() {
+    const value = els.token.value.trim();
+    if (value) return st.verifiedToken === value;
+    return st.savedToken;
+  }
+
+  function ownerDone() {
+    return ID_RE.test(els.ownerId.value.trim());
+  }
+
+  function apiDone() {
+    const id = els.apiId.value.trim();
+    const hash = els.apiHash.value.trim();
+    if (!API_ID_RE.test(id)) return false;
+    if (API_HASH_RE.test(hash)) return true;
+    return hash === '' && st.savedApi;
+  }
+
+  function allDone() {
+    return tokenDone() && ownerDone() && apiDone();
+  }
+
+  function stepDone(step) {
+    if (step === 1) return tokenDone();
+    if (step === 2) return ownerDone();
+    if (step === 3) return apiDone();
+    return allDone() && st.running;
+  }
+
+  function stepUnlocked(step) {
+    if (step === 1) return true;
+    if (step === 2) return tokenDone();
+    if (step === 3) return tokenDone() && ownerDone();
+    return allDone();
+  }
+
+  function maxUnlocked() {
+    if (allDone()) return 4;
+    if (tokenDone() && ownerDone()) return 3;
+    if (tokenDone()) return 2;
+    return 1;
+  }
+
+  function firstIncomplete() {
+    if (!tokenDone()) return 1;
+    if (!ownerDone()) return 2;
+    if (!apiDone()) return 3;
+    return 4;
+  }
+
+  // ---------- Wizard view ----------
+
+  function setActive(step) {
+    const target = Math.max(1, Math.min(4, Number(step) || 1));
+    st.activeStep = stepUnlocked(target) ? target : maxUnlocked();
+    updateUI();
+  }
+
+  function openWizard(step) {
+    st.editing = true;
+    els.successView.hidden = true;
+    els.wizard.hidden = false;
+    const target = stepUnlocked(step) ? step : firstIncomplete();
+    st.activeStep = stepUnlocked(target) ? target : maxUnlocked();
+    updateUI();
+  }
+
+  function showWizard(step) {
+    st.editing = false;
+    els.successView.hidden = true;
+    els.wizard.hidden = false;
+    st.activeStep = stepUnlocked(step) ? step : maxUnlocked();
+    updateUI();
+  }
+
+  function showSuccess() {
+    st.editing = false;
+    els.wizard.hidden = true;
+    els.successView.hidden = false;
+    els.successBot.textContent = st.botUsername ? '@' + st.botUsername : 'البوت جاهز';
+    if (st.botUsername) {
+      els.botOpenLink.href = 'https://t.me/' + st.botUsername;
+    }
+    setPill('ok', 'شغّال الآن');
+    updateUI();
+  }
+
+  function advanceAfter(step) {
+    if (step === 1) {
+      if (ownerDone() && apiDone()) openWizard(4);
+      else if (ownerDone()) openWizard(3);
+      else openWizard(2);
+    } else if (step === 2) {
+      openWizard(apiDone() ? 4 : 3);
+    } else if (step === 3) {
+      openWizard(4);
+    }
+  }
+
+  // ---------- Render ----------
+
+  function updateUI() {
+    if (st.running && !st.editing && !st.launching) {
+      els.wizard.hidden = true;
+      els.successView.hidden = false;
+    }
+
+    const done1 = tokenDone();
+    const done2 = ownerDone();
+    const done3 = apiDone();
+    const done4 = allDone() && st.running;
+    const doneMap = { 1: done1, 2: done2, 3: done3, 4: done4 };
+
+    // stepper
+    const frontier = st.running ? 4 : (allDone() ? 4 : (done1 && done2 ? 3 : (done1 ? 2 : 1)));
+    els.stepperFill.style.width = ((frontier - 1) / 3 * 100) + '%';
+    els.stepperItems.forEach((item) => {
+      const n = Number(item.dataset.step);
+      const unlocked = stepUnlocked(n);
+      const current = n === st.activeStep && !(st.running && !st.editing);
+      item.classList.toggle('is-done', doneMap[n] && !current);
+      item.classList.toggle('is-current', current);
+      item.classList.toggle('is-locked', !unlocked);
+      item.disabled = !unlocked;
+      item.setAttribute('aria-current', current ? 'step' : 'false');
+    });
+
+    // step cards
+    for (let n = 1; n <= 4; n += 1) {
+      const card = els.stepItems[n];
+      if (!card) continue;
+      const active = n === st.activeStep && !els.wizard.hidden;
+      const unlocked = stepUnlocked(n);
+      card.classList.toggle('is-active', active);
+      card.classList.toggle('is-done', doneMap[n]);
+      card.classList.toggle('is-locked', !unlocked);
+      const head = card.querySelector('[data-step-head]');
+      if (head) head.setAttribute('aria-expanded', active ? 'true' : 'false');
+    }
+
+    // summaries
+    els.step1Summary.textContent = done1
+      ? (st.botUsername ? '@' + st.botUsername : 'التوكن جاهز ✓')
+      : 'عن طريق @BotFather';
+    els.step2Summary.textContent = done2
+      ? 'ID: ' + els.ownerId.value.trim()
+      : 'عن طريق @userinfobot';
+    els.step3Summary.textContent = done3
+      ? 'api_id: ' + els.apiId.value.trim()
+      : 'مفاتيح مجانية من my.telegram.org';
+    els.step4Summary.textContent = st.running
+      ? 'البوت شغّال ✓'
+      : (allDone() ? 'كل حاجة جاهزة — ضغطة واحدة' : 'كمّل الخطوات الأولى');
+
+    // ready chips
+    els.readyToken.classList.toggle('is-ready', done1);
+    els.readyOwner.classList.toggle('is-ready', done2);
+    els.readyApi.classList.toggle('is-ready', done3);
+
+    // inline hints
+    const tokenValue = els.token.value.trim();
+    if (!tokenValue && st.savedToken) {
+      els.tokenState.textContent = 'التوكن محفوظ ✓';
+      els.tokenState.className = 'input-state ok';
+    } else if (!tokenValue) {
+      els.tokenState.textContent = '';
+      els.tokenState.className = 'input-state';
+    } else if (TOKEN_RE.test(tokenValue) && st.verifiedToken === tokenValue) {
+      els.tokenState.textContent = '✓ التوكن متأكد' + (st.botUsername ? ' — @' + st.botUsername : '');
+      els.tokenState.className = 'input-state ok';
+    } else if (TOKEN_RE.test(tokenValue)) {
+      els.tokenState.textContent = 'جاهز للتحقق';
+      els.tokenState.className = 'input-state';
+    } else {
+      els.tokenState.textContent = 'شكل التوكن مش مكتمل';
+      els.tokenState.className = 'input-state bad';
+    }
+
+    const ownerValue = els.ownerId.value.trim();
+    if (!ownerValue) {
+      els.ownerState.textContent = '';
+      els.ownerState.className = 'input-state';
+    } else if (ID_RE.test(ownerValue)) {
+      els.ownerState.textContent = '✓ جاهز';
+      els.ownerState.className = 'input-state ok';
+    } else {
+      els.ownerState.textContent = 'أرقام فقط (٤ أرقام على الأقل)';
+      els.ownerState.className = 'input-state bad';
+    }
+
+    const idValue = els.apiId.value.trim();
+    const hashValue = els.apiHash.value.trim();
+    if (done3) {
+      els.apiInputState.textContent = '✓ المفاتيح جاهزة';
+      els.apiInputState.className = 'input-state ok';
+    } else if (idValue || hashValue) {
+      els.apiInputState.textContent = !API_ID_RE.test(idValue) ? 'راجع api_id (أرقام)' : 'راجع api_hash (32 حرف/رقم)';
+      els.apiInputState.className = 'input-state bad';
+    } else {
+      els.apiInputState.textContent = '';
+      els.apiInputState.className = 'input-state';
+    }
+
+    // buttons
+    els.verifyBtn.disabled = st.busy;
+    els.ownerNextBtn.disabled = st.busy || !done2;
+    els.apiNextBtn.disabled = st.busy || !done3;
+    els.saveAndStartBtn.disabled = st.busy || st.launching || !allDone();
+    els.saveAndStartBtn.classList.toggle('loading', st.launching);
   }
 
   function renderLog(lines) {
@@ -98,56 +406,134 @@
     }
   }
 
-  function renderStatus(data) {
-    if (!data || data.ok === false) return;
+  // ---------- Status ----------
 
-    hasSavedToken = !!data.token_valid;
-
-    if (!els.token.value && data.token_masked) {
-      els.token.placeholder = 'متسجّل: ' + data.token_masked + ' (سيبه فاضي لو مش عايز تغيّره)';
-    }
+  function hydrateInputs(data) {
     if (!els.ownerId.value && data.owner_ids && data.owner_ids.length) {
       els.ownerId.value = String(data.owner_ids[0]);
     }
-
-    if (data.bot_username) {
-      els.botCardTitle.textContent = (data.bot_name ? data.bot_name + ' ' : '') + '(@' + data.bot_username + ')';
-      els.botCardSub.textContent = 'البوت جاهز تماماً. افتحه على تيليجرام وابعت /start ثم أي ملف صوتي كبير.';
-      els.botOpenLink.textContent = 'فتح البوت على تيليجرام';
-      els.botOpenLink.href = data.bot_url || ('https://t.me/' + data.bot_username);
-    } else if (data.token_valid) {
-      els.botCardTitle.textContent = 'التوكن محفوظ';
-      els.botCardSub.textContent = 'اضغط "احفظ وتشغيل البوت" لتفعيل البوت.';
-      els.botOpenLink.textContent = 'افتح BotFather';
-      els.botOpenLink.href = 'https://t.me/BotFather';
+    if (!els.apiId.value && data.api_id) {
+      els.apiId.value = String(data.api_id);
     }
-
-    if (data.running) {
-      setPill('ok', 'شغّال الآن');
-      els.runState.textContent = 'شغّال ومستعد ✅';
-      els.runState.className = 'status-value ok';
-      els.runHint.textContent = data.bot_username
-        ? 'افتح البوت على تيليجرام وابعت /start ثم أي ملف صوتي ضخم.'
-        : 'البوت شغال. افتحه من تيليجرام وابعت /start.';
-    } else if (data.configured) {
-      setPill('warn', 'متوقّف');
-      els.runState.textContent = 'متوقّف';
-      els.runState.className = 'status-value bad';
-      els.runHint.textContent = 'اضغط "احفظ وتشغيل البوت" أو "إعادة تشغيل".';
-    } else {
-      setPill('warn', 'في انتظار الإعداد');
-      els.runState.textContent = 'غير مُعدّ';
-      els.runState.className = 'status-value muted';
-      els.runHint.textContent = 'اتبع الخطوات بالأعلى وأدخل التوكن والـ ID.';
+    if (data.token_masked) {
+      els.token.placeholder = data.token_masked;
+      els.token.title = 'التوكن محفوظ — سيبه فاضي لو مش عايز تغيّره';
     }
-
-    renderLog(data.log_tail);
+    if (data.api_hash_masked) {
+      els.apiHash.placeholder = data.api_hash_masked;
+      els.apiHash.title = 'الـ api_hash محفوظ — سيبه فاضي لو مش عايز تغيّره';
+    }
   }
 
-  async function refreshStatus(quiet) {
+  function applyStatus(data, options) {
+    if (!data || data.ok === false) return;
+    const opts = options || {};
+    const initial = !!opts.initial;
+
+    st.savedToken = !!data.token_valid;
+    st.savedOwner = !!(data.owner_ids && data.owner_ids.length);
+    st.savedApi = !!data.local_api_configured;
+    st.tokenMasked = data.token_masked || '';
+    st.apiHashMasked = data.api_hash_masked || '';
+    if (data.bot_username) {
+      st.botUsername = data.bot_username;
+      st.botName = data.bot_name || '';
+    }
+    st.running = !!data.running;
+    st.configured = !!data.configured;
+    st.largeReady = !!data.large_files_ready;
+    st.apiRunning = !!data.local_api_running;
+
+    hydrateInputs(data);
+
+    // header pill
+    if (st.running) {
+      setPill('ok', 'شغّال الآن');
+    } else if (st.configured) {
+      setPill('warn', 'متوقف');
+    } else {
+      setPill('warn', 'بانتظار الإعداد');
+    }
+
+    // manage cards
+    if (st.running) {
+      els.runState.textContent = 'شغّال ومستعد ✓';
+      els.runState.className = 'stat-value ok';
+      els.runHint.textContent = st.botUsername
+        ? 'افتح @' + st.botUsername + ' وابعت /start'
+        : 'افتح البوت على تيليجرام وابعت /start';
+      els.manageDot.dataset.state = 'ok';
+    } else if (st.configured) {
+      els.runState.textContent = 'متوقف';
+      els.runState.className = 'stat-value warn';
+      els.runHint.textContent = 'اضغط احفظ وشغّل البوت';
+      els.manageDot.dataset.state = 'warn';
+    } else {
+      els.runState.textContent = 'لسه محتاج إعداد';
+      els.runState.className = 'stat-value muted';
+      els.runHint.textContent = 'كمّل الخطوات بالأعلى';
+      els.manageDot.dataset.state = 'idle';
+    }
+
+    if (st.apiRunning) {
+      els.apiState.textContent = 'شغّال ✓';
+      els.apiState.className = 'stat-value ok';
+      els.apiHint.textContent = 'الملفات الكبيرة مفعّلة';
+    } else if (st.savedApi) {
+      els.apiState.textContent = 'جاهز';
+      els.apiState.className = 'stat-value ok';
+      els.apiHint.textContent = st.largeReady
+        ? 'هيشتغل تلقائياً مع البوت'
+        : 'هيتنزّل ويتشغل تلقائياً مع البوت';
+    } else {
+      els.apiState.textContent = 'مش متظبط';
+      els.apiState.className = 'stat-value muted';
+      els.apiHint.textContent = 'كمّل خطوة الملفات الكبيرة';
+    }
+
+    if (st.savedToken) {
+      els.botState.textContent = st.botUsername ? '@' + st.botUsername : 'التوكن محفوظ';
+      els.botState.className = 'stat-value ok';
+      els.botState.dir = st.botUsername ? 'ltr' : 'rtl';
+      els.botHint.textContent = st.savedOwner ? 'خاص بيك وحدك' : 'التوكن محفوظ';
+    } else {
+      els.botState.textContent = '—';
+      els.botState.className = 'stat-value muted';
+      els.botHint.textContent = 'التوكن مش محفوظ';
+    }
+
+    if (st.botUsername) {
+      els.successBot.textContent = '@' + st.botUsername;
+      els.botOpenLink.href = data.bot_url || ('https://t.me/' + st.botUsername);
+    }
+
+    const lines = (data.log_tail || []).slice();
+    renderLog(lines.length ? lines : (data.bot_api_log_tail || []));
+
+    // views
+    if (initial) {
+      if (st.running && st.configured) {
+        showSuccess();
+      } else {
+        showWizard(firstIncomplete());
+      }
+    } else if (!opts.fromSave && !st.launching && !st.busy) {
+      if (st.running && !st.editing) {
+        showSuccess();
+      } else if (!st.running && st.configured && !st.editing && !els.successView.hidden) {
+        showWizard(4);
+      } else {
+        updateUI();
+      }
+    } else {
+      updateUI();
+    }
+  }
+
+  async function refreshStatus(quiet, initial) {
     try {
-      const data = await api('/api/status', { method: 'GET' });
-      renderStatus(data);
+      const data = await api('/api/status', { method: 'GET', timeoutMs: 15000 });
+      applyStatus(data, { initial: !!initial });
       return data;
     } catch (err) {
       if (!quiet) showAlert(err.message || 'تعذر قراءة الحالة.', 'error');
@@ -156,95 +542,191 @@
     }
   }
 
-  function readForm() {
-    return {
-      token: els.token.value.trim(),
-      owner_id: els.ownerId.value.trim(),
-      max_download_mb: 0,
-      max_upload_mb: 0,
-      job_ttl_minutes: 60,
-    };
-  }
-
-  function validateForm(requireToken) {
-    const data = readForm();
-    if (requireToken && !data.token && !hasSavedToken) {
-      throw new Error('يرجى إدخال توكن البوت في الخطوة 1 أولاً.');
-    }
-    if (!data.owner_id) {
-      throw new Error('يرجى إدخال رقم الـ ID الخاص بك في الخطوة 2.');
-    }
-    if (!/^\d{4,20}$/.test(data.owner_id)) {
-      throw new Error('رقم الـ ID يجب أن يكون أرقام صحيحة فقط.');
-    }
-    return data;
-  }
+  // ---------- Steps actions ----------
 
   async function onVerify() {
-    if (busy) return;
-    try {
-      const data = readForm();
-      if (!data.token) throw new Error('اكتب التوكن في الخطوة 1 أولاً.');
-      setBusy(els.verifyBtn, true);
-      setAllBusy(true);
-      showAlert('جاري التحقق من التوكن مع تيليجرام...', 'info');
-      const res = await api('/api/verify', { body: { token: data.token } });
-      if (res.ok && res.bot) {
-        showAlert('✅ التوكن سليم! اسم البوت: @' + res.bot.username + '. انتقل للخطوة 2 و3.', 'success');
-        els.botCardTitle.textContent = (res.bot.first_name ? res.bot.first_name + ' ' : '') + '(@' + res.bot.username + ')';
-        els.botCardSub.textContent = 'التوكن صحيح. أكمل الخطوات واحفظ.';
-        els.botOpenLink.textContent = 'فتح البوت';
-        els.botOpenLink.href = 'https://t.me/' + res.bot.username;
-      } else {
-        showAlert(res.error || 'التوكن غير صحيح.', 'error');
+    if (st.busy) return;
+    const token = els.token.value.trim();
+    if (!token) {
+      if (st.savedToken) {
+        advanceAfter(1);
+        return;
       }
+      showAlert('الصق التوكن الأول في الخطوة 1.', 'error');
+      els.token.focus();
+      return;
+    }
+    if (!TOKEN_RE.test(token)) {
+      showAlert('شكل التوكن مش صحيح. انسخه كامل من @BotFather بالشكل: أرقام:حروف.', 'error');
+      els.token.focus();
+      return;
+    }
+    st.busy = true;
+    setLoading(els.verifyBtn, true);
+    showAlert('جاري التحقق من التوكن...', 'info');
+    try {
+      const res = await api('/api/verify', { body: { token }, timeoutMs: 30000 });
+      st.verifiedToken = token;
+      st.botUsername = res.bot.username;
+      st.botName = res.bot.first_name || '';
+      showAlert('التوكن سليم ✓ — @' + res.bot.username, 'success');
+      advanceAfter(1);
     } catch (err) {
-      showAlert(err.message || 'حصل خطأ أثناء التحقق.', 'error');
+      st.verifiedToken = '';
+      showAlert(err.message || 'التوكن مش صحيح. راجعه وجرب تاني.', 'error');
+      updateUI();
     } finally {
-      setBusy(els.verifyBtn, false);
-      setAllBusy(false);
+      st.busy = false;
+      setLoading(els.verifyBtn, false);
+      updateUI();
+    }
+  }
+
+  function onOwnerNext() {
+    if (!ownerDone()) {
+      showAlert('حط رقم الـ ID بتاعك (أرقام فقط) عشان البوت يشتغل ليك أنت بس.', 'error');
+      els.ownerId.focus();
+      return;
+    }
+    showAlert('', '');
+    advanceAfter(2);
+  }
+
+  function onApiNext() {
+    const id = els.apiId.value.trim();
+    const hash = els.apiHash.value.trim();
+    if (!API_ID_RE.test(id)) {
+      showAlert('راجع الـ api_id: لازم يكون أرقام فقط من my.telegram.org.', 'error');
+      els.apiId.focus();
+      return;
+    }
+    if (!API_HASH_RE.test(hash) && !(hash === '' && st.savedApi)) {
+      showAlert('راجع الـ api_hash: لازم يكون 32 حرف/رقم (hex) من my.telegram.org.', 'error');
+      els.apiHash.focus();
+      return;
+    }
+    showAlert('', '');
+    advanceAfter(3);
+  }
+
+  // ---------- Launch ----------
+
+  function clearLaunchTimers() {
+    launchTimers.forEach((t) => clearTimeout(t));
+    launchTimers = [];
+  }
+
+  function renderLaunch() {
+    els.launchItems.forEach((item, index) => {
+      if (!item) return;
+      item.classList.remove('is-active', 'is-done', 'is-error');
+      if (launchPhase === 3) {
+        item.classList.add('is-done');
+      } else if (index < launchPhase) {
+        item.classList.add('is-done');
+      } else if (index === launchPhase) {
+        item.classList.add('is-active');
+      }
+    });
+  }
+
+  function setLaunchPhase(phase, error) {
+    launchPhase = phase;
+    renderLaunch();
+    if (error && els.launchItems[Math.min(phase, 2)]) {
+      els.launchItems[Math.min(phase, 2)].classList.add('is-error');
     }
   }
 
   async function onSaveAndStart() {
-    if (busy) return;
+    if (st.busy || st.launching) return;
+    if (!tokenDone()) {
+      showAlert('كمّل خطوة التوكن الأول.', 'error');
+      openWizard(1);
+      return;
+    }
+    if (!ownerDone()) {
+      showAlert('حط رقم الـ ID بتاعك في الخطوة 2.', 'error');
+      openWizard(2);
+      return;
+    }
+    if (!apiDone()) {
+      showAlert('كمّل مفاتيح الملفات الكبيرة في الخطوة 3.', 'error');
+      openWizard(3);
+      return;
+    }
+
+    st.busy = true;
+    st.launching = true;
+    clearLaunchTimers();
+    els.launchPanel.hidden = false;
+    setLaunchPhase(0);
+    showAlert('', '');
+    updateUI();
+
+    launchTimers.push(setTimeout(() => setLaunchPhase(1), 900));
+    launchTimers.push(setTimeout(() => setLaunchPhase(2), 3600));
+
+    const body = {
+      token: els.token.value.trim(),
+      owner_id: els.ownerId.value.trim(),
+      api_id: els.apiId.value.trim(),
+      api_hash: els.apiHash.value.trim(),
+      job_ttl_minutes: 60,
+    };
+
+    let succeeded = false;
     try {
-      const data = validateForm(true);
-      setBusy(els.saveAndStartBtn, true);
-      setAllBusy(true);
-      showAlert('جاري الحفظ وتشغيل البوت للملفات الكبيرة... ثواني.', 'info');
-      const res = await api('/api/save', { body: data });
-      if (res.status) renderStatus(res.status);
-      if (res.ok) {
-        hasSavedToken = true;
-        els.token.value = '';
-        els.token.placeholder = 'التوكن محفوظ (سيبه فاضي لو مش عايز تغيّره)';
-        showAlert('🎉 تم حفظ الإعدادات وتشغيل البوت بنجاح! افتحه الآن على تيليجرام وابعت /start ثم أي ملف صوتي ضخم.', 'success');
-        await refreshStatus(true);
-      } else {
-        const tail = (res.log_tail && res.log_tail.length) ? ('\nآخر سطر في السجل: ' + res.log_tail[res.log_tail.length - 1]) : '';
-        showAlert((res.error || 'حصل خطأ أثناء الحفظ أو التشغيل.') + tail, 'error');
-        renderLog(res.log_tail);
+      const res = await api('/api/save', { body, timeoutMs: 360000 });
+      clearLaunchTimers();
+      if (!res.ok) throw new Error(res.error || 'حصل خطأ أثناء الحفظ والتشغيل.');
+      setLaunchPhase(3);
+      st.savedToken = true;
+      st.savedOwner = true;
+      st.savedApi = true;
+      if (res.bot) {
+        st.botUsername = res.bot.username;
+        st.botName = res.bot.first_name || '';
       }
+      els.token.value = '';
+      els.apiHash.value = '';
+      els.token.placeholder = st.tokenMasked || 'التوكن محفوظ';
+      if (res.status) applyStatus(res.status, { fromSave: true });
+      await refreshStatus(true);
+      st.launching = false;
+      st.busy = false;
+      succeeded = true;
+      showSuccess();
     } catch (err) {
-      showAlert(err.message || 'حصل خطأ.', 'error');
-      if (err.payload && err.payload.log_tail) renderLog(err.payload.log_tail);
+      clearLaunchTimers();
+      setLaunchPhase(launchPhase, true);
+      const payload = err && err.payload ? err.payload : {};
+      const tail = payload.log_tail && payload.log_tail.length
+        ? '\nآخر سطر في السجل: ' + payload.log_tail[payload.log_tail.length - 1]
+        : '';
+      showAlert((err.message || 'حصل خطأ أثناء الحفظ أو التشغيل.') + tail, 'error');
+      if (payload.log_tail) renderLog(payload.log_tail);
     } finally {
-      setBusy(els.saveAndStartBtn, false);
-      setAllBusy(false);
+      if (!succeeded) {
+        st.launching = false;
+        st.busy = false;
+      }
+      updateUI();
     }
   }
 
+  // ---------- Manage actions ----------
+
   async function onRestart() {
-    if (busy) return;
+    if (st.busy) return;
+    st.busy = true;
+    setLoading(els.restartBtn, true);
+    showAlert('جاري إعادة تشغيل البوت...', 'info');
     try {
-      setBusy(els.restartBtn, true);
-      setAllBusy(true);
-      showAlert('جاري إعادة تشغيل البوت...', 'info');
-      const res = await api('/api/restart', { body: {} });
-      if (res.status) renderStatus(res.status);
+      const res = await api('/api/restart', { body: {}, timeoutMs: 60000 });
+      if (res.status) applyStatus(res.status);
       if (res.ok) {
-        showAlert('تمت إعادة تشغيل البوت بنجاح ✅', 'success');
+        showAlert('تمت إعادة تشغيل البوت ✓', 'success');
         await refreshStatus(true);
       } else {
         showAlert(res.error || 'تعذر إعادة التشغيل.', 'error');
@@ -252,27 +734,64 @@
     } catch (err) {
       showAlert(err.message || 'تعذر إعادة التشغيل.', 'error');
     } finally {
-      setBusy(els.restartBtn, false);
-      setAllBusy(false);
+      st.busy = false;
+      setLoading(els.restartBtn, false);
+      updateUI();
     }
   }
 
   async function onStop() {
-    if (busy) return;
+    if (st.busy) return;
+    st.busy = true;
+    setLoading(els.stopBtn, true);
+    showAlert('جاري إيقاف البوت...', 'info');
     try {
-      setBusy(els.stopBtn, true);
-      setAllBusy(true);
-      showAlert('جاري إيقاف البوت...', 'info');
-      const res = await api('/api/stop', { body: {} });
-      if (res.status) renderStatus(res.status);
-      showAlert('تم إيقاف البوت.', 'info');
+      const res = await api('/api/stop', { body: {}, timeoutMs: 30000 });
+      if (res.status) applyStatus(res.status);
+      st.editing = false;
+      showAlert('تم إيقاف البوت. تقدر تشغله تاني في أي وقت.', 'info');
       await refreshStatus(true);
+      if (!st.running) showWizard(allDone() ? 4 : firstIncomplete());
     } catch (err) {
       showAlert(err.message || 'تعذر إيقاف البوت.', 'error');
     } finally {
-      setBusy(els.stopBtn, false);
-      setAllBusy(false);
+      st.busy = false;
+      setLoading(els.stopBtn, false);
+      updateUI();
     }
+  }
+
+  // ---------- Bindings ----------
+
+  function bindCopyButtons() {
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      const label = btn.querySelector('.copy-label');
+      const originalText = label ? label.textContent : '';
+      btn.addEventListener('click', async () => {
+        const text = btn.dataset.copy || '';
+        try {
+          await copyText(text);
+          btn.classList.add('copied');
+          if (label) label.textContent = '✓ تم النسخ';
+          setTimeout(() => {
+            btn.classList.remove('copied');
+            if (label) label.textContent = originalText;
+          }, 1800);
+        } catch (_) {
+          showAlert('تعذر النسخ تلقائياً. انسخ الأمر يدوياً: ' + text, 'info');
+        }
+      });
+    });
+  }
+
+  function bindPointerGlow() {
+    document.querySelectorAll('.step').forEach((card) => {
+      card.addEventListener('pointermove', (event) => {
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty('--mx', (event.clientX - rect.left) + 'px');
+        card.style.setProperty('--my', (event.clientY - rect.top) + 'px');
+      });
+    });
   }
 
   function bind() {
@@ -281,14 +800,58 @@
       els.token.type = hidden ? 'text' : 'password';
       els.toggleToken.textContent = hidden ? 'إخفاء' : 'إظهار';
     });
+
     els.verifyBtn.addEventListener('click', onVerify);
+    els.ownerNextBtn.addEventListener('click', onOwnerNext);
+    els.apiNextBtn.addEventListener('click', onApiNext);
     els.saveAndStartBtn.addEventListener('click', onSaveAndStart);
-    els.refreshBtn.addEventListener('click', () => { showAlert('', ''); refreshStatus(false); });
+
+    els.token.addEventListener('input', updateUI);
+    els.ownerId.addEventListener('input', updateUI);
+    els.apiId.addEventListener('input', updateUI);
+    els.apiHash.addEventListener('input', updateUI);
+
+    els.token.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); onVerify(); } });
+    els.ownerId.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); onOwnerNext(); } });
+    els.apiId.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); onApiNext(); } });
+    els.apiHash.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); onApiNext(); } });
+
+    els.stepHeads.forEach((head) => {
+      head.addEventListener('click', () => {
+        const step = Number(head.dataset.stepHead);
+        if (!stepUnlocked(step)) return;
+        openWizard(step);
+      });
+    });
+
+    els.stepperItems.forEach((item) => {
+      item.addEventListener('click', () => {
+        const step = Number(item.dataset.step);
+        if (!stepUnlocked(step)) return;
+        openWizard(step);
+      });
+    });
+
+    els.editConfigBtn.addEventListener('click', () => {
+      openWizard(1);
+      showAlert('', '');
+    });
+
+    els.refreshBtn.addEventListener('click', () => {
+      showAlert('', '');
+      refreshStatus(false);
+    });
     els.restartBtn.addEventListener('click', onRestart);
     els.stopBtn.addEventListener('click', onStop);
+
+    bindCopyButtons();
+    bindPointerGlow();
   }
 
   bind();
-  refreshStatus(true);
-  setInterval(() => { if (!busy) refreshStatus(true); }, 10000);
+  updateUI();
+  refreshStatus(true, true);
+  setInterval(() => {
+    if (!st.busy && !st.launching) refreshStatus(true, false);
+  }, 8000);
 })();

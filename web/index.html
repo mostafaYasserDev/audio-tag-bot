@@ -4,145 +4,342 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#f5f7fa">
+  <meta name="theme-color" content="#eef3fa">
+  <meta name="setup-token" content="__SETUP_TOKEN__">
   <title>إعداد بوت تعديل الصوتيات</title>
-  <meta name="description" content="إعداد سريع لبوت تيليجرام لتعديل بيانات الملفات الصوتية بدون حدود حجم.">
+  <meta name="description" content="إعداد عملي في 4 خطوات لبوت تيليجرام لتعديل بيانات الملفات الصوتية — يدعم الملفات الكبيرة تلقائياً.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
-  <!-- خلفية تفاعلية بوهج أبل الزجاجي المستمر -->
-  <div class="apple-bg" aria-hidden="true">
-    <div class="glow-orb glow-orb-1"></div>
-    <div class="glow-orb glow-orb-2"></div>
-    <div class="glow-orb glow-orb-3"></div>
+  <!-- خلفية سائلة متحركة: وهج مستمر + شعاع دوّار + حبيبات ناعمة -->
+  <div class="liquid-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="orb orb-4"></div>
+    <div class="orb orb-5"></div>
+    <div class="mesh-sheen"></div>
+    <div class="grain"></div>
   </div>
 
   <div class="app">
-    <header class="topbar">
+    <header class="topbar glass-panel">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" width="22" height="22">
-            <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
         </div>
         <div class="brand-text">
           <div class="brand-name">Audio Tag Bot</div>
-          <div class="brand-sub">إعداد محلي فائق السرعة (بدون حدود حجم)</div>
+          <div class="brand-sub">إعداد محلي على جهازك</div>
         </div>
       </div>
-      <div class="topbar-actions">
-        <a class="chip-link glass-chip" href="https://github.com/mostafaYasserDev/audio-tag-bot" target="_blank" rel="noopener noreferrer">
-          <span>GitHub</span>
-        </a>
-      </div>
+      <a class="glass-chip" href="https://github.com/mostafaYasserDev/audio-tag-bot" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><path d="M9 19c-4 1.2-4-2.5-5.5-3m11 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2S17.1 3.3 14 5.4a14.4 14.4 0 0 0-8 0C2.9 3.3 1.9 3.6 1.9 3.6a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 .5 10c0 4.6 2.7 5.7 5.5 6-.5.5-.6 1.1-.5 2.1V22" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>GitHub</span>
+      </a>
     </header>
 
-    <main class="layout single">
-      <section class="setup-panel glass-panel">
-        <div class="panel-head">
-          <div>
-            <span class="badge-glow">عملي ومباشر</span>
-            <h1 class="hero-title">تفعيل البوت لملفات الصوت الضخمة</h1>
-            <p class="panel-sub">خطوات عملية سريعة — املأ بياناتك وشغّل البوت في ثوانٍ معدودة.</p>
-          </div>
-          <div class="status-pill glass-pill" id="statusPill" data-state="loading">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="statusPillText">جاري الاتصال...</span>
-          </div>
+    <main class="layout">
+      <!-- المقدمة -->
+      <section class="hero glass-panel">
+        <span class="glass-sweep" aria-hidden="true"></span>
+        <div class="hero-copy">
+          <span class="badge-liquid">إعداد عملي — خطوة واحدة كل مرة</span>
+          <h1 class="hero-title">بوت تعديل الصوتيات <span class="title-grad">بأي حجم ملف</span></h1>
+          <p class="hero-sub">٤ خطوات قصيرة. نفّذ الخطوة اللي قدامك والباقي علينا.</p>
         </div>
+        <div class="status-pill liquid-pill" id="statusPill" data-state="loading">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="statusPillText">جاري الاتصال...</span>
+        </div>
+      </section>
 
-        <div id="alert" class="alert glass-alert" role="status" aria-live="polite"></div>
+      <div id="alert" class="alert liquid-alert" role="status" aria-live="polite"></div>
+
+      <!-- المعالج خطوة بخطوة -->
+      <section class="wizard glass-panel" id="wizard">
+        <span class="glass-sweep glass-sweep-late" aria-hidden="true"></span>
+
+        <!-- شريط التقدم -->
+        <nav class="stepper" id="stepper" aria-label="خطوات الإعداد">
+          <div class="stepper-track"><span class="stepper-fill" id="stepperFill"></span></div>
+          <div class="stepper-items">
+            <button type="button" class="stepper-item" data-step="1">
+              <span class="stepper-dot"><span class="dot-num">1</span><svg class="dot-check" viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="stepper-label">البوت</span>
+            </button>
+            <button type="button" class="stepper-item" data-step="2">
+              <span class="stepper-dot"><span class="dot-num">2</span><svg class="dot-check" viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="stepper-label">رقمك</span>
+            </button>
+            <button type="button" class="stepper-item" data-step="3">
+              <span class="stepper-dot"><span class="dot-num">3</span><svg class="dot-check" viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="stepper-label">ملفات كبيرة</span>
+            </button>
+            <button type="button" class="stepper-item" data-step="4">
+              <span class="stepper-dot"><span class="dot-num">4</span><svg class="dot-check" viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="stepper-label">التشغيل</span>
+            </button>
+          </div>
+        </nav>
 
         <!-- الخطوة 1 -->
-        <div class="practice-box glass-box">
-          <div class="practice-step-num">1</div>
-          <div class="practice-body">
-            <div class="practice-title">أنشئ بوت جديد وخذ التوكن</div>
-            <p class="practice-desc">افتح بوت صنع البوتات الرسمي: <a class="inline-link" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a></p>
-            <p class="practice-desc">أرسل له الأمر <code>/newbot</code> واختر اسماً للبوت، ثم انسخ <strong>التوكن (Token)</strong> الذي سيرسله لك.</p>
-            
-            <div class="field" style="margin-top: 14px;">
-              <label class="label" for="token">توكن البوت:</label>
-              <div class="input-wrap">
-                <input id="token" name="token" class="input input-ltr glass-input" type="password" dir="ltr" inputmode="text"
-                  placeholder="مثال: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ" autocomplete="off">
-                <button type="button" class="ghost-btn" id="toggleToken" aria-label="إظهار التوكن">إظهار</button>
+        <article class="step is-active" id="step1" data-step="1">
+          <button type="button" class="step-head" data-step-head="1" aria-expanded="true">
+            <span class="step-index">1</span>
+            <span class="step-head-text">
+              <span class="step-title">اعمل بوت جديد وخد التوكن</span>
+              <span class="step-summary" id="step1Summary">عن طريق @BotFather</span>
+            </span>
+            <span class="step-badge" id="step1Badge">
+              <svg class="lock-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <svg class="check-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="step-badge-text"></span>
+            </span>
+          </button>
+          <div class="step-body">
+            <div class="step-content">
+              <div class="action-row">
+                <a class="action-btn action-primary" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M21.5 4.5 2.8 11.7c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.8 5.6c.2.6.1.8.8.8.5 0 .8-.2 1.1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.5-1.4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+                  <span>افتح @BotFather</span>
+                  <svg class="ext-ico" viewBox="0 0 24 24" fill="none" width="13" height="13" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </a>
+                <button type="button" class="action-btn copy-btn" data-copy="/newbot">
+                  <svg viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <span class="copy-label">انسخ /newbot</span>
+                </button>
+              </div>
+              <p class="hint">ابعت الأمر في تيليجرام، وبعد ما BotFather يرد عليك الصق التوكن هنا.</p>
+              <div class="field">
+                <label class="label" for="token">توكن البوت</label>
+                <div class="input-wrap">
+                  <input id="token" name="token" class="input input-ltr liquid-input" type="password" dir="ltr" inputmode="text"
+                    placeholder="123456789:AA..." autocomplete="off" spellcheck="false">
+                  <button type="button" class="ghost-btn" id="toggleToken" aria-label="إظهار التوكن">إظهار</button>
+                </div>
+              </div>
+              <div class="step-actions">
+                <button type="button" class="btn btn-primary btn-next" id="verifyBtn">
+                  <span class="btn-label">تحقق وكمل</span>
+                  <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <span class="input-state" id="tokenState"></span>
               </div>
             </div>
-
-            <div style="margin-top: 12px;">
-              <button type="button" class="btn btn-secondary btn-small glass-btn" id="verifyBtn">
-                <span class="btn-label">✓ تحقق من التوكن</span>
-              </button>
-            </div>
           </div>
-        </div>
+        </article>
 
         <!-- الخطوة 2 -->
-        <div class="practice-box glass-box">
-          <div class="practice-step-num">2</div>
-          <div class="practice-body">
-            <div class="practice-title">احصل على رقم الـ ID الخاص بك (للأمان والحماية)</div>
-            <p class="practice-desc">افتح بوت معرف المستخدم: <a class="inline-link" href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer">@userinfobot</a> واضغط Start.</p>
-            <p class="practice-desc">انسخ رقم الـ ID الخاص بك وضعه أدناه حتى يسمح لك البوت وحدك باستخدامه.</p>
-            
-            <div class="field" style="margin-top: 14px;">
-              <label class="label" for="ownerId">معرف المستخدم (ID):</label>
-              <input id="ownerId" name="ownerId" class="input input-ltr glass-input" type="text" dir="ltr" inputmode="numeric"
-                placeholder="مثال: 1331044953" autocomplete="off">
+        <article class="step is-locked" id="step2" data-step="2">
+          <button type="button" class="step-head" data-step-head="2" aria-expanded="false">
+            <span class="step-index">2</span>
+            <span class="step-head-text">
+              <span class="step-title">هات رقم الـ ID بتاعك</span>
+              <span class="step-summary" id="step2Summary">عن طريق @userinfobot</span>
+            </span>
+            <span class="step-badge" id="step2Badge">
+              <svg class="lock-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <svg class="check-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="step-badge-text"></span>
+            </span>
+          </button>
+          <div class="step-body">
+            <div class="step-content">
+              <div class="action-row">
+                <a class="action-btn action-primary" href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M21.5 4.5 2.8 11.7c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.8 5.6c.2.6.1.8.8.8.5 0 .8-.2 1.1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.5-1.4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+                  <span>افتح @userinfobot</span>
+                  <svg class="ext-ico" viewBox="0 0 24 24" fill="none" width="13" height="13" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </a>
+                <button type="button" class="action-btn copy-btn" data-copy="/start">
+                  <svg viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <span class="copy-label">انسخ /start</span>
+                </button>
+              </div>
+              <p class="hint">ابعت <code>/start</code> وهيرد عليك برقم الـ Id. انسخه وحطه هنا — كده البوت هيشتغل ليك أنت بس.</p>
+              <div class="field">
+                <label class="label" for="ownerId">رقم الـ ID</label>
+                <input id="ownerId" name="ownerId" class="input input-ltr liquid-input" type="text" dir="ltr" inputmode="numeric"
+                  placeholder="مثال: 1331044953" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="step-actions">
+                <button type="button" class="btn btn-primary btn-next" id="ownerNextBtn">
+                  <span class="btn-label">التالي</span>
+                  <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <span class="input-state" id="ownerState"></span>
+              </div>
             </div>
           </div>
-        </div>
+        </article>
 
         <!-- الخطوة 3 -->
-        <div class="practice-box glass-box highlight-box">
-          <div class="practice-step-num">3</div>
-          <div class="practice-body">
-            <div class="practice-title">الحفظ والتشغيل الفوري (بدون حدود حجم)</div>
-            <p class="practice-desc">البوت مهيأ بالكامل لاستقبال وإرسال <strong>أي ملف صوتي مهما كانت ضخامته</strong>.</p>
-            
-            <div class="actions" style="margin-top: 14px;">
-              <button type="button" class="btn btn-primary pulse-btn" id="saveAndStartBtn">
-                <span class="btn-label">🚀 احفظ وشغّل البوت الآن</span>
-              </button>
+        <article class="step is-locked" id="step3" data-step="3">
+          <button type="button" class="step-head" data-step-head="3" aria-expanded="false">
+            <span class="step-index">3</span>
+            <span class="step-head-text">
+              <span class="step-title">فعّل الملفات الكبيرة</span>
+              <span class="step-summary" id="step3Summary">مفاتيح مجانية من my.telegram.org</span>
+            </span>
+            <span class="step-badge" id="step3Badge">
+              <svg class="lock-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <svg class="check-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="step-badge-text"></span>
+            </span>
+          </button>
+          <div class="step-body">
+            <div class="step-content">
+              <div class="action-row">
+                <a class="action-btn action-primary" href="https://my.telegram.org" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/><path d="M3 12h18M12 3c2.5 2.4 3.8 5.5 3.8 9S14.5 18.6 12 21c-2.5-2.4-3.8-5.5-3.8-9S9.5 5.4 12 3Z" stroke="currentColor" stroke-width="1.5"/></svg>
+                  <span>افتح my.telegram.org</span>
+                  <svg class="ext-ico" viewBox="0 0 24 24" fill="none" width="13" height="13" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </a>
+              </div>
+              <div class="mini-flow" aria-label="خطوات my.telegram.org">
+                <span class="mini-step"><b>1</b> سجّل دخول برقمك</span>
+                <span class="mini-arrow" aria-hidden="true">←</span>
+                <span class="mini-step"><b>2</b> <span dir="ltr">API development tools</span></span>
+                <span class="mini-arrow" aria-hidden="true">←</span>
+                <span class="mini-step"><b>3</b> <span dir="ltr">Create app</span></span>
+              </div>
+              <div class="field-grid">
+                <div class="field">
+                  <label class="label" for="apiId">api_id</label>
+                  <input id="apiId" name="apiId" class="input input-ltr liquid-input" type="text" dir="ltr" inputmode="numeric"
+                    placeholder="1234567" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label class="label" for="apiHash">api_hash</label>
+                  <input id="apiHash" name="apiHash" class="input input-ltr liquid-input" type="text" dir="ltr"
+                    placeholder="abcdef1234567890abcdef1234567890" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <p class="tiny-note">
+                <svg viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+                سيرفر تيليجرام المحلي للملفات الكبيرة هيتثبت ويتشغل تلقائياً — مش هتعمل أي خطوة يدوية.
+              </p>
+              <div class="step-actions">
+                <button type="button" class="btn btn-primary btn-next" id="apiNextBtn">
+                  <span class="btn-label">احفظ المفاتيح وكمل</span>
+                  <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <span class="input-state" id="apiInputState"></span>
+              </div>
             </div>
           </div>
-        </div>
+        </article>
 
-        <!-- بطاقة البوت المتصل -->
-        <div class="bot-card glass-card" id="botCard">
-          <div class="bot-card-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" width="22" height="22">
-              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
+        <!-- الخطوة 4 -->
+        <article class="step is-locked step-final" id="step4" data-step="4">
+          <button type="button" class="step-head" data-step-head="4" aria-expanded="false">
+            <span class="step-index">4</span>
+            <span class="step-head-text">
+              <span class="step-title">شغّل البوت</span>
+              <span class="step-summary" id="step4Summary">كل حاجة جاهزة — ضغطة واحدة</span>
+            </span>
+            <span class="step-badge" id="step4Badge">
+              <svg class="lock-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <svg class="check-ico" viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="step-badge-text"></span>
+            </span>
+          </button>
+          <div class="step-body">
+            <div class="step-content">
+              <div class="ready-row">
+                <span class="ready-chip" id="readyToken"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> التوكن</span>
+                <span class="ready-chip" id="readyOwner"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> رقمك</span>
+                <span class="ready-chip" id="readyApi"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> ملفات كبيرة</span>
+              </div>
+
+              <button type="button" class="btn btn-primary liquid-cta" id="saveAndStartBtn">
+                <span class="btn-label">
+                  <svg viewBox="0 0 24 24" fill="none" width="19" height="19" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l9.5-11.5H13L13 2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+                  احفظ وشغّل البوت الآن
+                </span>
+              </button>
+
+              <div class="launch-panel" id="launchPanel" hidden>
+                <ol class="launch-list">
+                  <li id="launchStep1" class="launch-item"><span class="launch-dot"></span><span>حفظ الإعدادات</span></li>
+                  <li id="launchStep2" class="launch-item"><span class="launch-dot"></span><span>تجهيز سيرفر الملفات الكبيرة</span></li>
+                  <li id="launchStep3" class="launch-item"><span class="launch-dot"></span><span>تشغيل البوت</span></li>
+                </ol>
+                <p class="launch-note" id="launchNote">أول مرة ممكن ينزّل سيرفر Bot API المحلي (~45 ميجا) — استنى شوية.</p>
+              </div>
+            </div>
           </div>
-          <div class="bot-card-body">
-            <div class="bot-card-title" id="botCardTitle">البوت غير متصل حالياً</div>
-            <div class="bot-card-sub" id="botCardSub">بعد حفظ التوكن، سيظهر رابط البوت هنا لتفتحه مباشرة على تيليجرام.</div>
+        </article>
+      </section>
+
+      <!-- شاشة النجاح -->
+      <section class="success-panel glass-panel" id="successView" hidden>
+        <span class="glass-sweep" aria-hidden="true"></span>
+        <div class="success-ring" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none" width="64" height="64">
+            <circle class="ring-track" cx="32" cy="32" r="27" stroke="currentColor" stroke-width="3"/>
+            <circle class="ring-progress" cx="32" cy="32" r="27" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/>
+            <path class="ring-check" d="m20 33 8 8 17-19" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <h2 class="success-title">البوت شغّال وجاهز 🎉</h2>
+        <p class="success-sub">ابعت أي ملف صوتي — لحد <strong>٢ جيجا</strong> — وهيتعدّل على طول.</p>
+        <div class="success-bot" id="successBot">@bot</div>
+        <div class="action-row action-row-center">
+          <a id="botOpenLink" class="btn btn-primary" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">
+            <span class="btn-label">افتح البوت على تيليجرام</span>
+            <svg viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+          <button type="button" class="action-btn copy-btn" data-copy="/start">
+            <svg viewBox="0 0 24 24" fill="none" width="15" height="15" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <span class="copy-label">انسخ /start</span>
+          </button>
+        </div>
+        <div class="success-badges">
+          <span class="success-badge"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> ملفات كبيرة مفعّلة</span>
+          <span class="success-badge"><svg viewBox="0 0 24 24" fill="none" width="14" height="14" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg> خاص بيك وحدك</span>
+        </div>
+        <button type="button" class="link-btn" id="editConfigBtn">تعديل الإعدادات</button>
+      </section>
+
+      <!-- لوحة الإدارة والحالة -->
+      <section class="manage glass-panel">
+        <div class="manage-head">
+          <h2 class="manage-title">حالة البوت</h2>
+          <span class="manage-dot" id="manageDot" data-state="idle"></span>
+        </div>
+        <div class="status-grid">
+          <div class="stat-card">
+            <span class="stat-label">البوت</span>
+            <strong class="stat-value" id="runState">—</strong>
+            <span class="stat-hint" id="runHint">لسه محتاج إعداد</span>
           </div>
-          <a id="botOpenLink" class="btn btn-secondary btn-small glass-btn" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">افتح BotFather</a>
+          <div class="stat-card">
+            <span class="stat-label">سيرفر الملفات الكبيرة</span>
+            <strong class="stat-value" id="apiState">—</strong>
+            <span class="stat-hint" id="apiHint">يتشغل تلقائياً مع البوت</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">البوت الخاص بك</span>
+            <strong class="stat-value" id="botState">—</strong>
+            <span class="stat-hint" id="botHint">التوكن مش محفوظ</span>
+          </div>
         </div>
-
-        <div class="divider glass-divider"></div>
-
-        <div class="status-simple">
-          <div class="status-row"><span class="status-label">حالة التشغيل</span><span id="runState" class="status-value muted">—</span></div>
-          <div class="status-row"><span class="status-label">التوجيه</span><span id="runHint" class="status-value muted">املأ الخطوات بالأعلى واضغط تشغيل البوت.</span></div>
+        <div class="manage-buttons">
+          <button type="button" class="btn btn-ghost liquid-ghost" id="refreshBtn"><span class="btn-label">تحديث الحالة</span></button>
+          <button type="button" class="btn btn-ghost liquid-ghost" id="restartBtn"><span class="btn-label">إعادة تشغيل</span></button>
+          <button type="button" class="btn btn-ghost liquid-ghost danger-text" id="stopBtn"><span class="btn-label">إيقاف البوت</span></button>
         </div>
-
-        <div class="manage-row">
-          <button type="button" class="btn btn-ghost glass-ghost" id="refreshBtn"><span class="btn-label">تحديث الحالة</span></button>
-          <button type="button" class="btn btn-ghost glass-ghost" id="restartBtn"><span class="btn-label">إعادة تشغيل</span></button>
-          <button type="button" class="btn btn-ghost glass-ghost danger-text" id="stopBtn"><span class="btn-label">إيقاف البوت</span></button>
-        </div>
-
-        <details class="logs details-compact glass-details">
+        <details class="logs liquid-details" id="logsDetails">
           <summary class="advanced-summary">
-            <span>سجل التشغيل والأخطاء (عند اللزوم)</span>
+            <span>سجل التشغيل (عند الحاجة)</span>
             <svg class="chev" viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </summary>
-          <pre id="logBox" class="log-box glass-log" dir="ltr">مفيش سجل لسه.</pre>
+          <pre id="logBox" class="liquid-log" dir="ltr">مفيش سجل لسه.</pre>
         </details>
       </section>
     </main>
@@ -152,30 +349,27 @@
         <div class="footer-brand">
           <span class="footer-name">مصطفى ياسر</span>
           <span class="footer-sep" aria-hidden="true">•</span>
-          <span class="footer-muted">أدوات محلية ذكية ومفتوحة المصدر</span>
+          <span class="footer-muted">أدوات محلية سريعة ومفتوحة المصدر</span>
         </div>
         <div class="footer-links">
-          <a class="footer-link" href="https://t.me/mostafaYasserDev" target="_blank" rel="noopener noreferrer" title="قناة مصطفى ياسر">
+          <a class="footer-link" href="https://t.me/mostafaYasserDev" target="_blank" rel="noopener noreferrer">
             <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M21.5 4.5 2.8 11.7c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.8 5.6c.2.6.1.8.8.8.5 0 .8-.2 1.1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.5-1.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
             <span>قناة مصطفى ياسر</span>
           </a>
-          <a class="footer-link" href="https://t.me/almoaledrashdan_bot?start=feedback" target="_blank" rel="noopener noreferrer" title="الدعم">
+          <a class="footer-link" href="https://t.me/almoaledrashdan_bot?start=feedback" target="_blank" rel="noopener noreferrer">
             <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>الدعم والاقتراحات</span>
           </a>
-          <a class="footer-link" href="https://github.com/mostafaYasserDev" target="_blank" rel="noopener noreferrer" title="GitHub">
+          <a class="footer-link" href="https://github.com/mostafaYasserDev" target="_blank" rel="noopener noreferrer">
             <svg viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="M9 19c-4 1.2-4-2.5-5.5-3m11 6v-3.9c0-1.1.1-1.5-.5-2.1 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2S17.1 3.3 14 5.4a14.4 14.4 0 0 0-8 0C2.9 3.3 1.9 3.6 1.9 3.6a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 .5 10c0 4.6 2.7 5.7 5.5 6-.5.5-.6 1.1-.5 2.1V22" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>GitHub</span>
           </a>
         </div>
       </div>
-      <p class="footer-note">الإعدادات محفوظة محلياً على جهازك داخل ملف <code>.env</code> بأمان تام.</p>
+      <p class="footer-note">الإعدادات تُحفظ محلياً على جهازك داخل ملف <code>.env</code> ولا تُرسل لأي جهة خارجية.</p>
     </footer>
   </div>
 
-  <script>
-    window.SETUP_TOKEN = "__SETUP_TOKEN__";
-  </script>
-  <script src="/assets/app.js"></script>
+  <script src="/assets/app.js" defer></script>
 </body>
 </html>

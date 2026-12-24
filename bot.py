@@ -12,17 +12,23 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import html
+import json
 import logging
 import math
 import os
 import re
 import secrets
 import shutil
+import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import time
 import wave
+from urllib import error as urlerror
+from urllib import request as urlrequest
+from urllib.parse import urlparse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -213,6 +219,20 @@ class Config:
     api_base: str | None = None
     api_file_base: str | None = None
     owner_ids: tuple[int, ...] = ()
+    api_id: str = ""
+    api_hash: str = ""
+
+    @property
+    def using_local_api(self) -> bool:
+        return bool(self.api_base or self.api_file_base)
+
+    @property
+    def local_api_enabled(self) -> bool:
+        """البوت هيشغّل سيرفر Telegram Bot API المحلي بنفسه لو فيه مفاتيح."""
+        if not self.using_local_api:
+            return False
+        host, _ = local_api_host_port(self)
+        return is_local_host(host)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -235,8 +255,202 @@ class Config:
             api_base=(os.getenv("TELEGRAM_API_BASE") or "").strip() or None,
             api_file_base=(os.getenv("TELEGRAM_API_FILE_BASE") or "").strip() or None,
             owner_ids=parse_owner_ids(os.getenv("OWNER_ID") or os.getenv("OWNER_IDS")),
+            api_id=(os.getenv("TELEGRAM_API_ID") or "").strip(),
+            api_hash=(os.getenv("TELEGRAM_API_HASH") or "").strip(),
         )
         return config
+
+
+# ---------------------------------------------------------------------------
+# سيرفر Telegram Bot API المحلي (عشان الملفات الكبيرة)
+# ---------------------------------------------------------------------------
+
+_LOCAL_API_PROCESS: subprocess.Popen[bytes] | None = None
+
+
+def local_api_host_port(config: Config) -> tuple[str, int]:
+    parsed = urlparse(config.api_base or "http://127.0.0.1:8081")
+    return parsed.hostname or "127.0.0.1", parsed.port or 8081
+
+
+def is_local_host(host: str) -> bool:
+    return (host or "").lower() in ("127.0.0.1", "localhost", "::1")
+
+
+def _port_open(host: str, port: int, timeout: float = 0.4) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def find_bot_api_binary(base_dir: Path | None = None) -> Path | None:
+    base_dir = base_dir or BASE_DIR
+    exe = "telegram-bot-api.exe" if os.name == "nt" else "telegram-bot-api"
+    candidates = [
+        (os.getenv("TELEGRAM_BOT_API_BIN") or "").strip(),
+        str(base_dir / "tools" / "telegram-bot-api" / exe),
+        str(base_dir / "tools" / "telegram-bot-api" / "bin" / exe),
+        str(base_dir / "tools" / "telegram-bot-api" / "telegram-bot-api" / exe),
+        shutil.which(exe) or "",
+    ]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        path = Path(candidate)
+        if path.is_file():
+            return path
+    return None
+
+
+def _local_api_log_tail(lines: int = 12) -> str:
+    try:
+        content = (BASE_DIR / ".bot-api.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    rows = [row.strip() for row in content.splitlines() if row.strip()]
+    return " | ".join(rows[-lines:])
+
+
+def _wait_local_api(host: str, port: int, proc: subprocess.Popen[bytes], timeout: float = 25.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            tail = _local_api_log_tail()
+            raise ConfigError(
+                f"سيرفر Bot API المحلي قفل فوراً (كود {proc.returncode})."
+                + (f" آخر رسالة: {tail}" if tail else "")
+            )
+        if _port_open(host, port):
+            return
+        time.sleep(0.2)
+    tail = _local_api_log_tail()
+    raise ConfigError(
+        "سيرفر Bot API المحلي مش استجاب في الوقت المحدد."
+        + (f" آخر رسالة: {tail}" if tail else " راجع ملف .bot-api.log")
+    )
+
+
+def ensure_local_bot_api(config: Config) -> subprocess.Popen[bytes] | None:
+    """يشغّل telegram-bot-api تلقائياً لو البوت متظبط على سيرفر محلي."""
+    global _LOCAL_API_PROCESS
+    if not config.local_api_enabled:
+        return None
+    if _LOCAL_API_PROCESS is not None and _LOCAL_API_PROCESS.poll() is None:
+        return _LOCAL_API_PROCESS
+
+    host, port = local_api_host_port(config)
+    if _port_open(host, port):
+        logger.info("سيرفر Bot API المحلي شغال بالفعل على %s:%s", host, port)
+        return None
+
+    api_id = config.api_id.strip()
+    api_hash = config.api_hash.strip()
+    if not api_id or not api_hash:
+        raise ConfigError(
+            "محتاج TELEGRAM_API_ID و TELEGRAM_API_HASH لتشغيل سيرفر Bot API المحلي "
+            "(هاتهم من my.telegram.org → API development tools)."
+        )
+    binary = find_bot_api_binary()
+    if binary is None:
+        raise ConfigError(
+            "مش لاقي telegram-bot-api. شغّل install.sh أو install.ps1 تاني، "
+            "أو أعد الحفظ من صفحة الإعداد عشان ينزّله تلقائياً."
+        )
+
+    data_dir = BASE_DIR / ".bot-api-data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    log_path = BASE_DIR / ".bot-api.log"
+    bind_ip = "127.0.0.1" if host in ("localhost", "::1") else host
+    cmd = [
+        str(binary),
+        f"--api-id={api_id}",
+        f"--api-hash={api_hash}",
+        "--local",
+        f"--http-port={port}",
+        f"--http-ip-address={bind_ip}",
+        f"--dir={data_dir}",
+    ]
+    env = os.environ.copy()
+    env["TELEGRAM_API_ID"] = api_id
+    env["TELEGRAM_API_HASH"] = api_hash
+    try:
+        with log_path.open("ab") as log_file:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(BASE_DIR),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+            )
+    except OSError as exc:
+        raise ConfigError(f"تعذر تشغيل سيرفر Bot API المحلي: {exc}") from exc
+
+    _LOCAL_API_PROCESS = proc
+    try:
+        _wait_local_api(bind_ip, port, proc)
+    except ConfigError:
+        stop_local_bot_api()
+        raise
+    logger.info("سيرفر Bot API المحلي اشتغل على http://%s:%s (ملفات كبيرة مفتوحة)", bind_ip, port)
+    return proc
+
+
+def stop_local_bot_api() -> None:
+    global _LOCAL_API_PROCESS
+    proc = _LOCAL_API_PROCESS
+    _LOCAL_API_PROCESS = None
+    if proc is None or proc.poll() is not None:
+        return
+    with contextlib.suppress(OSError):
+        proc.terminate()
+    try:
+        proc.wait(timeout=6)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=3)
+
+
+def _verify_local_api_token(config: Config) -> None:
+    """يتأكد إن السيرفر المحلي شغال ومفاتيح api_id/api_hash والتوكن مقبولين."""
+    if not config.api_base:
+        return
+    root = _as_root_url(config.api_base, ("/bot",))
+    url = f"{root}/bot{config.token}/getMe"
+    deadline = time.time() + 45
+    last_error = ""
+    while time.time() < deadline:
+        if _LOCAL_API_PROCESS is not None and _LOCAL_API_PROCESS.poll() is not None:
+            tail = _local_api_log_tail()
+            raise ConfigError(
+                f"سيرفر Bot API المحلي قفل (كود {_LOCAL_API_PROCESS.returncode})."
+                + (f" آخر رسالة: {tail}" if tail else "")
+            )
+        try:
+            request = urlrequest.Request(url, headers={"Accept": "application/json"})
+            with urlrequest.urlopen(request, timeout=10) as response:
+                payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            if isinstance(payload, dict) and payload.get("ok"):
+                return
+            last_error = str((payload or {}).get("description") or "رد غير متوقع") if isinstance(payload, dict) else "رد غير متوقع"
+        except urlerror.HTTPError as exc:
+            if exc.code in (401, 404):
+                raise ConfigError(
+                    "تيليجرام رفض التوكن أو مفاتيح api_id/api_hash. "
+                    "راجع التوكن من @BotFather ومفاتيح my.telegram.org وجرّب تاني."
+                ) from exc
+            last_error = f"HTTP {exc.code}"
+        except (urlerror.URLError, TimeoutError, OSError, ValueError) as exc:
+            last_error = str(exc)
+        time.sleep(0.7)
+    raise ConfigError(
+        "سيرفر Bot API المحلي مش قادر يوصل لتيليجرام."
+        + (f" ({last_error})" if last_error else " اتأكد من النت وجرّب تاني.")
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -378,10 +592,10 @@ def limit_text(config: Config) -> str:
     send = "بدون حد من البوت" if config.max_upload_mb <= 0 else f"حتى {config.max_upload_mb} ميجا"
     using_local = bool(config.api_base or config.api_file_base)
     note = (
-        "أنت شغّال على Bot API محلي، فحدود تيليجرام السحابية مش هيقفلك."
+        "أنت شغّال على Bot API محلي — تقدر تستقبل وتبعت ملفات لحد 2 جيجا للملف الواحد (حد تيليجرام نفسه)."
         if using_local
         else "ملحوظة: Bot API السحابي بتاع تيليجرام نفسه بيفرض حدود تقريبية (20 ميجا استقبال / 50 ميجا إرسال). "
-             "لو عايز أحجام أكبر فعلاً، شغّل Telegram Bot API Server محلي وحط TELEGRAM_API_BASE/TELEGRAM_API_FILE_BASE في .env."
+             "شغّل الإعداد من صفحة الويب عشان نشغّل Bot API محلي تلقائياً ونفتح الملفات الكبيرة."
     )
     return (
         f"<b>الحدود:</b> استقبال {recv} — إرسال {send} "
@@ -831,10 +1045,11 @@ class BotHandlers:
 
             try:
                 tg_file = await context.bot.get_file(media.file_id)
+                dl_timeout = 1800 if self.config.using_local_api else 120
                 await tg_file.download_to_drive(
                     custom_path=str(input_path),
-                    read_timeout=120,
-                    write_timeout=120,
+                    read_timeout=dl_timeout,
+                    write_timeout=dl_timeout,
                 )
             except RetryAfter:
                 await safe_edit_message(
@@ -852,8 +1067,8 @@ class BotHandlers:
                     else:
                         text = (
                             "⚠️ الملف كبير على Bot API السحابي بتاع تيليجرام (الحد الافتراضي 20 ميجا للاستقبال).\n"
-                            "أنا من جانبي مش حاطط حد — لكن عشان تستقبل ملفات أكبر فعلاً لازم تشغّل Telegram Bot API Server محلي "
-                            "وتحط TELEGRAM_API_BASE / TELEGRAM_API_FILE_BASE في .env."
+                            "أنا من جانبي مش حاطط حد — عشان تستقبل ملفات لحد 2 جيجا، افتح صفحة الإعداد "
+                            "وكمّل خطوة «فعّل الملفات الكبيرة» (هيجهّز وتشغّل السيرفر المحلي تلقائياً)."
                         )
                 else:
                     text = "⚠️ مش قادر أستلم الملف من تيليجرام. ابعت الملف تاني."
@@ -1019,10 +1234,11 @@ class BotHandlers:
         try:
             try:
                 tg_file = await context.bot.get_file(file_id)
+                cover_timeout = 1800 if self.config.using_local_api else 60
                 await tg_file.download_to_drive(
                     custom_path=str(tmp_path),
-                    read_timeout=60,
-                    write_timeout=60,
+                    read_timeout=cover_timeout,
+                    write_timeout=cover_timeout,
                 )
             except RetryAfter:
                 await safe_edit_message(
@@ -1394,6 +1610,7 @@ class BotHandlers:
         output_path = job.work_dir / f"out-{job.output_counter}.mp3"
         upload_limit = self.config.max_upload_mb * 1024 * 1024
 
+        io_timeout = 1800 if self.config.using_local_api else 240
         try:
             new_info = await asyncio.to_thread(
                 render_mp3,
@@ -1430,8 +1647,8 @@ class BotHandlers:
                     caption=result_caption(job),
                     parse_mode=ParseMode.HTML,
                     reply_markup=again_keyboard(job.id),
-                    read_timeout=120,
-                    write_timeout=240,
+                    read_timeout=io_timeout,
+                    write_timeout=io_timeout,
                 )
 
             # النجاح اتأكد، دلوقتي نلغي انتظار النص.
@@ -1468,7 +1685,7 @@ class BotHandlers:
                     f"الحد المحدد في الإعدادات {self.config.max_upload_mb} ميجا. "
                     if self.config.max_upload_mb > 0
                     else "ده غالباً بسبب حد Bot API السحابي بتاع تيليجرام. "
-                         "لو عايز تبعت ملفات أكبر، شغّل Telegram Bot API Server محلي وحط TELEGRAM_API_BASE/TELEGRAM_API_FILE_BASE. "
+                         "لو عايز تبعت ملفات لحد 2 جيجا، افتح صفحة الإعداد وكمّل خطوة «فعّل الملفات الكبيرة». "
                 )
                 + "جرّب تاني." + current_file_note(job),
                 parse_mode=ParseMode.HTML,
@@ -1633,6 +1850,19 @@ def run_check() -> int:
     try:
         config = Config.from_env()
         print(f"✅ التوكن موجود وشكله صحيح (طول {len(config.token)} حرف).")
+        if config.using_local_api:
+            if config.local_api_enabled and config.api_id and config.api_hash:
+                if find_bot_api_binary() is not None:
+                    host, port = local_api_host_port(config)
+                    print(f"✅ Bot API محلي: مفاتيح موجودة والسيرفر على http://{host}:{port}")
+                else:
+                    print("❌ مفاتيح Bot API المحلي موجودة بس مش لاقي برنامج telegram-bot-api.")
+                    ok = False
+            elif config.local_api_enabled:
+                print("❌ ناقص TELEGRAM_API_ID أو TELEGRAM_API_HASH لسيرفر Bot API المحلي.")
+                ok = False
+            else:
+                print("✅ Bot API خارجي متظبط.")
     except ConfigError as exc:
         print(f"❌ {exc}")
         ok = False
@@ -1695,11 +1925,23 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     logger.info("تم تشغيل البوت | %s", ffmpeg_line)
-    application = build_application(config)
-    application.run_polling(
-        allowed_updates=Update.ALL_TYPES,
-        drop_pending_updates=True,
-    )
+    local_api_proc: subprocess.Popen[bytes] | None = None
+    try:
+        local_api_proc = ensure_local_bot_api(config)
+        if local_api_proc is not None or (config.local_api_enabled and config.api_base):
+            _verify_local_api_token(config)
+        application = build_application(config)
+        application.run_polling(
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=True,
+        )
+    except ConfigError as exc:
+        logger.error("%s", exc)
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if local_api_proc is not None:
+            stop_local_bot_api()
     return 0
 
 

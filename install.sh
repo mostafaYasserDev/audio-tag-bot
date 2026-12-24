@@ -121,6 +121,57 @@ ensure_ffmpeg() {
   fi
 }
 
+
+ensure_telegram_bot_api() {
+  local dest_dir="$PWD/tools/telegram-bot-api"
+  if [ -x "$dest_dir/telegram-bot-api" ] || need_cmd telegram-bot-api; then
+    say "✅ سيرفر Bot API المحلي (الملفات الكبيرة) موجود."
+    return 0
+  fi
+
+  say "📦 تجهيز سيرفر Bot API المحلي (عشان الملفات الكبيرة)..."
+  local os="" arch=""
+  case "$(uname -s)" in Linux) os="linux" ;; Darwin) os="macos" ;; esac
+  case "$(uname -m)" in x86_64|amd64) arch="amd64" ;; aarch64|arm64) arch="arm64" ;; esac
+  if [ -z "$os" ] || [ -z "$arch" ]; then
+    warn "نظامك مش مدعوم تلقائياً لسيرفر Bot API المحلي. صفحة الإعداد هتوضح لك الخطوات."
+    return 0
+  fi
+
+  local pm; pm="$(detect_pm)"
+  need_cmd curl || install_packages "$pm" curl ca-certificates || true
+  need_cmd tar || install_packages "$pm" tar || true
+  if ! need_cmd curl || ! need_cmd tar; then
+    warn "مش قادر أنزّل سيرفر Bot API المحلي دلوقتي (محتاج curl و tar)."
+    return 0
+  fi
+
+  local tag asset url tmpdir found
+  tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/SwissCore92/telegram-bot-api-bin/releases/latest" 2>/dev/null | sed -n 's#.*/tag/##p' | tr -d '\r\n')"
+  [ -n "$tag" ] || tag="v10.3"
+  asset="telegram-bot-api-${tag}-${os}-${arch}.tar.gz"
+  url="https://github.com/SwissCore92/telegram-bot-api-bin/releases/download/${tag}/${asset}"
+  tmpdir="$(mktemp -d 2>/dev/null || mktemp -d -t atb-tba)"
+
+  if curl -fsSL --retry 2 --max-time 300 "$url" -o "$tmpdir/$asset" && tar -xzf "$tmpdir/$asset" -C "$tmpdir"; then
+    found="$(find "$tmpdir" -type f -name telegram-bot-api | head -n 1)"
+    if [ -n "$found" ]; then
+      mkdir -p "$dest_dir"
+      cp "$found" "$dest_dir/telegram-bot-api"
+      chmod +x "$dest_dir/telegram-bot-api"
+      local lic
+      lic="$(find "$tmpdir" -type f -name 'LICENSE*' | head -n 1)"
+      [ -n "$lic" ] && cp "$lic" "$dest_dir/" 2>/dev/null || true
+      say "✅ تم تجهيز سيرفر Bot API المحلي (الملفات الكبيرة)."
+    else
+      warn "فشل استخراج سيرفر Bot API المحلي. صفحة الإعداد هتحاول تنزّله تلقائياً."
+    fi
+  else
+    warn "تعذر تنزيل سيرفر Bot API المحلي دلوقتي. صفحة الإعداد هتحاول تنزّله وقت الحفظ."
+  fi
+  rm -rf "$tmpdir" 2>/dev/null || true
+}
+
 fetch_repo() {
   if [ -f "bot.py" ] && [ -f "setup_server.py" ]; then
     say "📁 شغّال من جوه مجلد المشروع."
@@ -197,6 +248,7 @@ main() {
   ensure_venv_support
   ensure_ffmpeg
   fetch_repo
+  ensure_telegram_bot_api
   setup_venv
 
   local port="${SETUP_PORT:-8765}"

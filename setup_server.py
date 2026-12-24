@@ -10,9 +10,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import hmac
 import json
 import os
+import platform
 import plistlib
 import re
 import secrets
@@ -21,9 +24,12 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib import error as urlerror
@@ -37,12 +43,20 @@ PID_PATH = PROJECT_DIR / ".bot.pid"
 LOG_PATH = PROJECT_DIR / "bot.log"
 BOT_SCRIPT = PROJECT_DIR / "bot.py"
 WEB_DIR = PROJECT_DIR / "web"
+BOT_API_DIR = PROJECT_DIR / "tools" / "telegram-bot-api"
+BOT_API_DATA_DIR = PROJECT_DIR / ".bot-api-data"
+BOT_API_LOG_PATH = PROJECT_DIR / ".bot-api.log"
+
+BOT_API_BIN_REPO = "SwissCore92/telegram-bot-api-bin"
+BOT_API_FALLBACK_TAG = "v10.3"
 
 SYSTEMD_UNIT = "audio-tag-bot.service"
 LAUNCHD_LABEL = "com.mostafayasser.audio-tag-bot"
 
 TOKEN_RE = re.compile(r"^\d+:[A-Za-z0-9_-]{20,}$")
 OWNER_RE = re.compile(r"^\d{4,20}$")
+API_ID_RE = re.compile(r"^\d{4,12}$")
+API_HASH_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 
 MAX_BODY_BYTES = 64 * 1024
 DEFAULT_DOWNLOAD_MB = 0
@@ -131,18 +145,37 @@ def write_env_file(
     max_download_mb: int,
     max_upload_mb: int,
     job_ttl_minutes: int,
+    api_id: str = "",
+    api_hash: str = "",
+    api_port: int | None = None,
     path: Path | None = None,
 ) -> None:
     path = path or ENV_PATH
+    port = api_port or local_api_port()
     content = (
         "# إعدادات بوت تعديل بيانات الملفات الصوتية\n"
         "# الملف ده اتعمل من صفحة الإعداد المحلية — متشاركوش مع حد.\n\n"
         "TELEGRAM_BOT_TOKEN=%s\n"
         "OWNER_ID=%s\n\n"
+        "# مفاتيح تطبيق تيليجرام (my.telegram.org) — بيشغّلوا سيرفر Bot API المحلي للملفات الكبيرة\n"
+        "TELEGRAM_API_ID=%s\n"
+        "TELEGRAM_API_HASH=%s\n"
+        "TELEGRAM_API_BASE=http://127.0.0.1:%d/bot\n"
+        "TELEGRAM_API_FILE_BASE=http://127.0.0.1:%d/file/bot\n\n"
         "MAX_DOWNLOAD_MB=%d\n"
         "MAX_UPLOAD_MB=%d\n"
         "JOB_TTL_MINUTES=%d\n"
-    ) % (token, owner_id, max_download_mb, max_upload_mb, job_ttl_minutes)
+    ) % (
+        token,
+        owner_id,
+        api_id,
+        api_hash,
+        port,
+        port,
+        max_download_mb,
+        max_upload_mb,
+        job_ttl_minutes,
+    )
     tmp = path.with_suffix(".env.tmp")
     tmp.write_text(content, encoding="utf-8")
     if os.name != "nt":
@@ -184,6 +217,15 @@ def read_config() -> dict:
         if part.isdigit():
             owners.append(int(part))
     valid_token = bool(TOKEN_RE.fullmatch(token))
+    api_id = (values.get("TELEGRAM_API_ID") or "").strip()
+    api_hash = (values.get("TELEGRAM_API_HASH") or "").strip()
+    api_base = (values.get("TELEGRAM_API_BASE") or "").strip()
+    api_file_base = (values.get("TELEGRAM_API_FILE_BASE") or "").strip()
+    local_api_configured = bool(
+        API_ID_RE.fullmatch(api_id)
+        and API_HASH_RE.fullmatch(api_hash)
+        and api_base.startswith(("http://127.0.0.1:", "http://localhost:"))
+    )
     return {
         "token": token,
         "token_valid": valid_token,
@@ -191,10 +233,33 @@ def read_config() -> dict:
         "owner_ids": owners,
         "owner_raw": owner_raw,
         "configured": bool(valid_token and owners),
-        "max_download_mb": _env_int(values, "MAX_DOWNLOAD_MB", DEFAULT_DOWNLOAD_MB, 1, 500),
-        "max_upload_mb": _env_int(values, "MAX_UPLOAD_MB", DEFAULT_UPLOAD_MB, 1, 500),
+        "api_id": api_id,
+        "api_hash": api_hash,
+        "api_hash_masked": mask_secret(api_hash),
+        "api_base": api_base,
+        "api_file_base": api_file_base,
+        "local_api_configured": local_api_configured,
+        "large_files_ready": bool(local_api_configured),
+        "max_download_mb": _env_int(values, "MAX_DOWNLOAD_MB", DEFAULT_DOWNLOAD_MB, 0, 100000),
+        "max_upload_mb": _env_int(values, "MAX_UPLOAD_MB", DEFAULT_UPLOAD_MB, 0, 100000),
         "job_ttl_minutes": _env_int(values, "JOB_TTL_MINUTES", DEFAULT_TTL_MINUTES, 1, 10080),
     }
+
+
+def mask_secret(value: str) -> str:
+    if not value:
+        return ""
+    if len(value) <= 6:
+        return "••••••"
+    return f"{value[:4]}••••••••{value[-4:]}"
+
+
+def local_api_port() -> int:
+    try:
+        port = int((os.getenv("BOT_API_PORT") or "8081").strip())
+    except ValueError:
+        return 8081
+    return port if 1024 <= port <= 65535 else 8081
 
 
 def parse_positive_int(value: object, label: str, low: int, high: int) -> int:
@@ -229,6 +294,24 @@ def validate_token_format(value: object) -> str:
             "شكل التوكن مش صحيح. انسخه كامل من @BotFather بالشكل: أرقام:حروف وأرقام."
         )
     return token
+
+
+def validate_api_id(value: object) -> str:
+    text = str(value if value is not None else "").strip()
+    if not text:
+        raise SetupError("حط الـ api_id من my.telegram.org (خطوة الملفات الكبيرة).")
+    if not API_ID_RE.fullmatch(text):
+        raise SetupError("الـ api_id لازم يكون أرقام فقط (زي 1234567). انسخه من my.telegram.org.")
+    return text
+
+
+def validate_api_hash(value: object) -> str:
+    text = str(value if value is not None else "").strip()
+    if not text:
+        raise SetupError("حط الـ api_hash من my.telegram.org (خطوة الملفات الكبيرة).")
+    if not API_HASH_RE.fullmatch(text):
+        raise SetupError("الـ api_hash لازم يكون 32 حرف/رقم (hex). انسخه كامل من my.telegram.org.")
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -383,6 +466,276 @@ def check_ffmpeg() -> dict:
         result = {"ok": True, "detail": first_line, "path": ffmpeg}
     _FFMPEG_CACHE = (now, result)
     return result
+
+
+
+# ---------------------------------------------------------------------------
+# سيرفر Telegram Bot API المحلي (الملفات الكبيرة)
+# ---------------------------------------------------------------------------
+
+
+def bot_api_binary_path() -> Path | None:
+    exe = "telegram-bot-api.exe" if os.name == "nt" else "telegram-bot-api"
+    candidates = [
+        (os.getenv("TELEGRAM_BOT_API_BIN") or "").strip(),
+        str(BOT_API_DIR / exe),
+        str(BOT_API_DIR / "bin" / exe),
+        str(BOT_API_DIR / "telegram-bot-api" / exe),
+        shutil.which(exe) or "",
+    ]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    return None
+
+
+def local_api_running() -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", local_api_port()), timeout=0.35):
+            return True
+    except OSError:
+        return False
+
+
+def _bot_api_asset_platform() -> tuple[str, str] | None:
+    system = platform.system().lower()
+    os_name = {"linux": "linux", "darwin": "macos", "windows": "windows"}.get(system)
+    machine = platform.machine().lower()
+    if machine in ("x86_64", "amd64", "x64"):
+        arch = "amd64"
+    elif machine in ("aarch64", "arm64"):
+        arch = "arm64"
+    else:
+        return None
+    if os_name is None:
+        return None
+    if os_name == "windows" and arch != "amd64":
+        return None
+    return os_name, arch
+
+
+def _bot_api_latest_tag() -> str:
+    url = f"https://github.com/{BOT_API_BIN_REPO}/releases/latest"
+    try:
+        request = urlrequest.Request(url, headers={"User-Agent": "audio-tag-bot-setup"}, method="HEAD")
+        with urlrequest.urlopen(request, timeout=15) as response:
+            final_url = response.geturl()
+        match = re.search(r"/tag/([^/?#]+)", final_url)
+        if match:
+            return match.group(1)
+    except Exception:  # noqa: BLE001
+        pass
+    return BOT_API_FALLBACK_TAG
+
+
+def _download_file(url: str, dest: Path, timeout: float = 240.0) -> None:
+    request = urlrequest.Request(url, headers={"User-Agent": "audio-tag-bot-setup"})
+    with urlrequest.urlopen(request, timeout=timeout) as response, dest.open("wb") as handle:
+        shutil.copyfileobj(response, handle, length=1024 * 256)
+
+
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_bot_api_binary() -> Path:
+    """يرجع مسار telegram-bot-api، وينزّله من SwissCore92/telegram-bot-api-bin لو مش موجود."""
+    existing = bot_api_binary_path()
+    if existing is not None:
+        return existing
+
+    target_platform = _bot_api_asset_platform()
+    if target_platform is None:
+        raise SetupError(
+            "نظامك مش مدعوم تلقائياً لسيرفر Bot API المحلي. ثبّت telegram-bot-api يدوياً وجرّب تاني."
+        )
+    os_name, arch = target_platform
+    tag = _bot_api_latest_tag()
+    ext = "zip" if os_name == "windows" else "tar.gz"
+    asset = f"telegram-bot-api-{tag}-{os_name}-{arch}.{ext}"
+    url = f"https://github.com/{BOT_API_BIN_REPO}/releases/download/{tag}/{asset}"
+
+    BOT_API_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="tba-dl-") as tmp_name:
+        tmp = Path(tmp_name)
+        archive = tmp / asset
+        try:
+            _download_file(url, archive)
+        except Exception as exc:  # noqa: BLE001
+            raise SetupError(
+                f"تعذر تنزيل سيرفر Bot API المحلي (الملفات الكبيرة). اتأكد من النت وجرّب تاني: {exc}"
+            ) from exc
+
+        try:
+            sha_file = tmp / (asset + ".sha256")
+            _download_file(url + ".sha256", sha_file, timeout=30)
+            expected = sha_file.read_text(encoding="utf-8", errors="replace").strip().split()[0].lower()
+            if expected and expected != _sha256_of(archive):
+                raise SetupError("ملف سيرفر Bot API المحلي نزل ناقص. جرّب تاني.")
+        except SetupError:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
+
+        extract_dir = tmp / "extract"
+        extract_dir.mkdir()
+        try:
+            if ext == "zip":
+                with zipfile.ZipFile(archive) as zf:
+                    zf.extractall(extract_dir)
+            else:
+                with tarfile.open(archive, "r:gz") as tf:
+                    try:
+                        tf.extractall(extract_dir, filter="data")
+                    except TypeError:
+                        tf.extractall(extract_dir)
+        except Exception as exc:  # noqa: BLE001
+            raise SetupError(f"تعذر فك ملف سيرفر Bot API المحلي: {exc}") from exc
+
+        exe_name = "telegram-bot-api.exe" if os_name == "windows" else "telegram-bot-api"
+        matches = list(extract_dir.rglob(exe_name))
+        if not matches:
+            raise SetupError("ملف سيرفر Bot API المحلي مش موجود جوه الأرشيف اللي نزل.")
+        if os_name == "windows":
+            for item in extract_dir.rglob("*"):
+                if item.is_file():
+                    shutil.copy2(item, BOT_API_DIR / item.name)
+        else:
+            target = BOT_API_DIR / "telegram-bot-api"
+            shutil.copy2(matches[0], target)
+            try:
+                target.chmod(0o755)
+            except OSError:
+                pass
+            license_file = next(iter(extract_dir.rglob("LICENSE*")), None)
+            if license_file is not None and license_file.is_file():
+                shutil.copy2(license_file, BOT_API_DIR / license_file.name)
+
+    result = bot_api_binary_path()
+    if result is None:
+        raise SetupError("تعذر تجهيز سيرفر Bot API المحلي بعد التنزيل.")
+    return result
+
+
+def bot_api_log_tail(lines: int = 30) -> list[str]:
+    try:
+        content = BOT_API_LOG_PATH.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return content.splitlines()[-lines:]
+
+
+def _local_api_get_me(port: int, token: str, timeout: float = 10.0) -> tuple[int, dict]:
+    url = f"http://127.0.0.1:{port}/bot{token}/getMe"
+    request = urlrequest.Request(url, headers={"Accept": "application/json", "User-Agent": "audio-tag-bot-setup"})
+    try:
+        with urlrequest.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            return 200, payload if isinstance(payload, dict) else {}
+    except urlerror.HTTPError as exc:
+        try:
+            payload = json.loads(exc.read().decode("utf-8", errors="replace"))
+        except Exception:  # noqa: BLE001
+            payload = {}
+        return exc.code, payload if isinstance(payload, dict) else {}
+
+
+def probe_local_bot_api(api_id: str, api_hash: str, token: str) -> None:
+    """يشغّل سيرفر Bot API المحلي لحظياً ويتأكد إن المفاتيح والتوكن شغالين."""
+    port = local_api_port()
+    spawned: subprocess.Popen[bytes] | None = None
+
+    if not local_api_running():
+        binary = ensure_bot_api_binary()
+        BOT_API_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            str(binary),
+            f"--api-id={api_id}",
+            f"--api-hash={api_hash}",
+            "--local",
+            f"--http-port={port}",
+            "--http-ip-address=127.0.0.1",
+            f"--dir={BOT_API_DATA_DIR}",
+        ]
+        env = os.environ.copy()
+        env["TELEGRAM_API_ID"] = api_id
+        env["TELEGRAM_API_HASH"] = api_hash
+        try:
+            with BOT_API_LOG_PATH.open("ab") as log_file:
+                spawned = subprocess.Popen(
+                    cmd,
+                    cwd=str(PROJECT_DIR),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                )
+        except OSError as exc:
+            raise SetupError(f"تعذر تشغيل سيرفر Bot API المحلي: {exc}") from exc
+
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if spawned.poll() is not None:
+                tail = " | ".join(bot_api_log_tail(4))
+                raise SetupError(
+                    f"سيرفر Bot API المحلي قفل فوراً (كود {spawned.returncode})."
+                    + (f" {tail}" if tail else "")
+                )
+            if local_api_running():
+                break
+            time.sleep(0.2)
+        else:
+            spawned.terminate()
+            raise SetupError("سيرفر Bot API المحلي مش استجاب. جرّب تاني.")
+
+    try:
+        deadline = time.time() + 35
+        last_error = ""
+        while time.time() < deadline:
+            if spawned is not None and spawned.poll() is not None:
+                tail = " | ".join(bot_api_log_tail(4))
+                raise SetupError(
+                    f"سيرفر Bot API المحلي قفل (كود {spawned.returncode})."
+                    + (f" {tail}" if tail else "")
+                )
+            try:
+                code, payload = _local_api_get_me(port, token, timeout=10)
+            except (urlerror.URLError, TimeoutError, OSError, ValueError) as exc:
+                last_error = str(exc)
+                time.sleep(0.7)
+                continue
+            if code == 200 and payload.get("ok"):
+                return
+            if code in (401, 403):
+                raise SetupError(
+                    "تيليجرام رفض التوكن أو مفاتيح api_id / api_hash. "
+                    "راجع التوكن من @BotFather والمفاتيح من my.telegram.org وجرّب تاني."
+                )
+            if code == 404:
+                raise SetupError(
+                    f"البورت {port} مشغول ببرنامج تاني مش سيرفر Bot API. اقفله أو غيّر البورت وجرّب تاني."
+                )
+            last_error = f"HTTP {code}: {payload.get('description') or ''}".strip()
+            time.sleep(0.7)
+        raise SetupError(
+            "سيرفر Bot API المحلي مش قادر يوصل لتيليجرام."
+            + (f" ({last_error})" if last_error else " اتأكد من النت وجرّب تاني.")
+        )
+    finally:
+        if spawned is not None and spawned.poll() is None:
+            with contextlib.suppress(OSError):
+                spawned.terminate()
+            try:
+                spawned.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    spawned.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    spawned.wait(timeout=3)
 
 
 # ---------------------------------------------------------------------------
@@ -838,6 +1191,8 @@ def get_status() -> dict:
         if fetched_username:
             username, bot_name = fetched_username, fetched_name
             state = load_state()
+    api_binary = bot_api_binary_path()
+    api_running = local_api_running()
     return {
         "ok": True,
         "platform": "windows" if os.name == "nt" else ("macos" if sys.platform == "darwin" else "linux"),
@@ -847,6 +1202,14 @@ def get_status() -> dict:
         "token_valid": config["token_valid"],
         "token_masked": config["token_masked"],
         "owner_ids": config["owner_ids"],
+        "api_id": config["api_id"],
+        "api_hash_masked": config["api_hash_masked"],
+        "local_api_configured": config["local_api_configured"],
+        "local_api_port": local_api_port(),
+        "local_api_binary_ready": api_binary is not None,
+        "local_api_binary_path": str(api_binary) if api_binary else "",
+        "local_api_running": api_running,
+        "large_files_ready": bool(config["local_api_configured"] and api_binary is not None),
         "max_download_mb": config["max_download_mb"],
         "max_upload_mb": config["max_upload_mb"],
         "job_ttl_minutes": config["job_ttl_minutes"],
@@ -864,6 +1227,7 @@ def get_status() -> dict:
         "autostart": mode in ("systemd", "launchd", "startup"),
         "ffmpeg": check_ffmpeg(),
         "log_tail": tail_log(80),
+        "bot_api_log_tail": bot_api_log_tail(20),
     }
 
 
@@ -924,6 +1288,9 @@ class SetupHandler(BaseHTTPRequestHandler):
             "default-src 'self'; img-src 'self' data:; style-src 'self'; "
             "font-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
         )
+        # مهم جداً: نقفل الاتصال بعد كل رد عشان ما يحصلش تضارب بين جسم POST وطلب GET اللي بعده.
+        self.send_header("Connection", "close")
+        self.close_connection = True
 
     def _send_bytes(
         self,
@@ -1037,12 +1404,18 @@ class SetupHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
+        # نقرأ جسم الطلب دايماً الأول عشان ما يفضلش بايتات معلقة في الاتصال حتى لو الطلب مرفوض.
+        try:
+            data = self._read_json()
+        except SetupError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if not self._authorized():
             self._send_json({"ok": False, "error": "جلسة الصفحة انتهت. اعمل تحديث للصفحة."}, status=403)
             return
 
         try:
-            data = self._read_json()
             if path == "/api/verify":
                 self._handle_verify(data)
             elif path == "/api/save":
@@ -1076,18 +1449,14 @@ class SetupHandler(BaseHTTPRequestHandler):
         token = validate_token_format(token)
 
         owner_id = validate_owner_id(data.get("owner_id"))
-        max_download = parse_positive_int(
-            data.get("max_download_mb", DEFAULT_DOWNLOAD_MB),
-            "أقصى حجم للاستقبال",
-            0,
-            100000,
-        )
-        max_upload = parse_positive_int(
-            data.get("max_upload_mb", DEFAULT_UPLOAD_MB),
-            "أقصى حجم للإرسال",
-            0,
-            100000,
-        )
+
+        existing_api_id = (existing.get("TELEGRAM_API_ID") or "").strip()
+        existing_api_hash = (existing.get("TELEGRAM_API_HASH") or "").strip()
+        raw_api_id = str(data.get("api_id") or "").strip()
+        raw_api_hash = str(data.get("api_hash") or "").strip()
+        api_id = validate_api_id(raw_api_id or existing_api_id)
+        api_hash = validate_api_hash(raw_api_hash or existing_api_hash)
+
         ttl = parse_positive_int(
             data.get("job_ttl_minutes", DEFAULT_TTL_MINUTES),
             "مدة الاحتفاظ بالملف المؤقت",
@@ -1095,8 +1464,25 @@ class SetupHandler(BaseHTTPRequestHandler):
             1440,
         )
 
+        # الملفات الكبيرة أساسية: البوت بدون حدود من ناحيته + سيرفر Bot API محلي.
+        max_download = 0
+        max_upload = 0
+
         info = verify_token(token, force=False)
-        write_env_file(token, owner_id, max_download, max_upload, ttl)
+        # نوقف الخدمة القديمة الأول عشان نتأكد إن المفاتيح الجديدة نفسها هي اللي شغالة فعلاً.
+        if _is_running(current_service_mode()):
+            stop_service()
+        # تنزيل telegram-bot-api تلقائياً لو مش موجود، والتأكد إن المفاتيح والتوكن شغالين.
+        probe_local_bot_api(api_id, api_hash, token)
+        write_env_file(
+            token,
+            owner_id,
+            max_download,
+            max_upload,
+            ttl,
+            api_id=api_id,
+            api_hash=api_hash,
+        )
 
         state = load_state()
         state["bot_username"] = info["username"]
@@ -1114,7 +1500,32 @@ class SetupHandler(BaseHTTPRequestHandler):
             response["error"] = result.get("error") or "اتحفظت الإعدادات بس البوت مشتغلش."
             response["log_tail"] = result.get("log_tail") or []
         else:
-            response["bot"] = info
+            # نستنى لحد ما البوت وسيرفر Bot API المحلي يشتغلوا فعلاً قبل ما نقول "تم".
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                if not _is_running(current_service_mode()):
+                    break
+                if local_api_running():
+                    break
+                time.sleep(0.25)
+            status = get_status()
+            if status.get("running") and local_api_running():
+                response["status"] = status
+                response["bot"] = info
+            else:
+                stop_service()
+                response["ok"] = False
+                response["started"] = False
+                response["status"] = get_status()
+                response["error"] = (
+                    "الإعدادات اتحفظت بس البوت أو سيرفر الملفات الكبيرة مشتغلش. "
+                    "راجع سجل التشغيل وجرّب تحفظ تاني."
+                )
+                log_tail = tail_log(20)
+                api_tail = bot_api_log_tail(6)
+                if api_tail:
+                    log_tail = log_tail + ["--- Bot API ---"] + api_tail
+                response["log_tail"] = log_tail
         self._send_json(response)
 
 

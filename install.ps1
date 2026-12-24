@@ -162,6 +162,56 @@ function Ensure-Ffmpeg {
     }
 }
 
+
+function Ensure-TelegramBotApi {
+    Refresh-Path
+    $dest = Join-Path $TargetDir "tools\telegram-bot-api"
+    if ((Test-Path (Join-Path $dest "telegram-bot-api.exe")) -or (Has-Cmd "telegram-bot-api")) {
+        Ok "✅ سيرفر Bot API المحلي (الملفات الكبيرة) موجود."
+        return
+    }
+    Say "📦 تجهيز سيرفر Bot API المحلي (عشان الملفات الكبيرة)..."
+    if ($env:PROCESSOR_ARCHITECTURE -notmatch "AMD64") {
+        Warn "نسخة Windows دي مش AMD64 — صفحة الإعداد هتوضح لك خطوات سيرفر Bot API المحلي."
+        return
+    }
+
+    $tag = "v10.3"
+    try {
+        $resp = Invoke-WebRequest -Uri "https://github.com/SwissCore92/telegram-bot-api-bin/releases/latest" -UseBasicParsing -TimeoutSec 30
+        $finalUrl = ""
+        try { $finalUrl = $resp.BaseResponse.ResponseUri.AbsoluteUri } catch {}
+        if (-not $finalUrl) {
+            try { $finalUrl = $resp.BaseResponse.RequestMessage.RequestUri.AbsoluteUri } catch {}
+        }
+        if ($finalUrl -match "/tag/([^/?#]+)") { $tag = $Matches[1] }
+    } catch {}
+
+    $asset = "telegram-bot-api-$tag-windows-amd64.zip"
+    $url = "https://github.com/SwissCore92/telegram-bot-api-bin/releases/download/$tag/$asset"
+    $zip = Join-Path $env:TEMP "telegram-bot-api.zip"
+    $extract = Join-Path $env:TEMP "telegram-bot-api-extract"
+    try {
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 300
+        if (Test-Path $extract) { Remove-Item -Recurse -Force $extract }
+        Expand-Archive -Path $zip -DestinationPath $extract -Force
+        $exe = Get-ChildItem -Path $extract -Recurse -Filter "telegram-bot-api.exe" | Select-Object -First 1
+        if ($exe) {
+            Get-ChildItem -Path $extract -Recurse -File | ForEach-Object {
+                Copy-Item $_.FullName (Join-Path $dest $_.Name) -Force
+            }
+            Ok "✅ تم تجهيز سيرفر Bot API المحلي (الملفات الكبيرة)."
+        } else {
+            Warn "فشل استخراج سيرفر Bot API المحلي. صفحة الإعداد هتحاول تنزّله تلقائياً."
+        }
+        Remove-Item -Force $zip -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $extract -ErrorAction SilentlyContinue
+    } catch {
+        Warn "تعذر تنزيل سيرفر Bot API المحلي دلوقتي: $_"
+    }
+}
+
 function Fetch-Repo {
     $here = (Get-Location).Path
     if ((Test-Path "bot.py") -and (Test-Path "setup_server.py")) {
@@ -233,6 +283,7 @@ if (-not ((Test-Path "bot.py") -and (Test-Path "setup_server.py"))) {
 }
 Ensure-Ffmpeg
 Fetch-Repo
+Ensure-TelegramBotApi
 $venvPy = Setup-Venv
 
 $url = "http://127.0.0.1:$Port/"
